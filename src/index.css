@@ -1,0 +1,161 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ==========================================================================
+   FUTURE GARDEN DESIGN SYSTEM TOKENS
+   ========================================================================== */
+:root {
+  /* Raw Brand Palette */
+  --fg-deep-teal: #183B35;
+  --fg-fresh-mint: #B8F0C8;
+  --fg-digital-violet: #A58AF2;
+  --fg-apricot: #FFB45F;
+  --fg-cloud: #F5F3E9;
+
+  /* Supporting Palette */
+  --fg-pale-mint: #E1F8E8;
+  --fg-soft-lavender: #D8CCFF;
+  --fg-light-apricot: #FFE0C2;
+  --fg-sage-mist: #D6E7DF;
+  --fg-forest-teal: #355C52;
+  --fg-charcoal: #292D2B;
+
+  /* Semantic Light Theme Tokens */
+  --surface-canvas: #F5F3E9;
+  --surface-elevated: #FAF9F4;
+  --surface-card: #FFFFFF;
+  --surface-subtle: #EDEBE0;
+  --surface-reading: #F7F5EC;
+  --surface-highlight: #E1F8E8;
+
+  --text-primary: #183B35;
+  --text-body: #292D2B;
+  --text-secondary: #355C52;
+  --text-muted: #526B64;
+
+  --border-hairline: #D6E7DF;
+  --border-strong: #B8CFC5;
+
+  --accent-primary: #183B35;
+  --accent-primary-fg: #F5F3E9;
+  --accent-mint: #B8F0C8;
+  --accent-violet: #7B5CE0;
+  --accent-apricot: #C46F15;
+}
+
+.dark {
+  /* Semantic Dark Theme Tokens (Deep Teal anchored) */
+  --surface-canvas: #0E2420;
+  --surface-elevated: #14322C;
+  --surface-card: #183B35;
+  --surface-subtle: #1F4941;
+  --surface-reading: #102A25;
+  --surface-highlight: #1E4D42;
+
+  --text-primary: #F5F3E9;
+  --text-body: #E7EBE6;
+  --text-secondary: #B8CFC5;
+  --text-muted: #8FAEA3;
+
+  --border-hairline: #285249;
+  --border-strong: #376B60;
+
+  --accent-primary: #B8F0C8;
+  --accent-primary-fg: #183B35;
+  --accent-mint: #B8F0C8;
+  --accent-violet: #A58AF2;
+  --accent-apricot: #FFB45F;
+}
+
+@theme inline {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4", Georgia, Cambria, "Times New Roman", serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-deep-teal: var(--fg-deep-teal);
+  --color-fresh-mint: var(--fg-fresh-mint);
+  --color-digital-violet: var(--fg-digital-violet);
+  --color-apricot: var(--fg-apricot);
+  --color-cloud: var(--fg-cloud);
+  --color-pale-mint: var(--fg-pale-mint);
+  --color-soft-lavender: var(--fg-soft-lavender);
+  --color-light-apricot: var(--fg-light-apricot);
+  --color-sage-mist: var(--fg-sage-mist);
+  --color-forest-teal: var(--fg-forest-teal);
+  --color-charcoal: var(--fg-charcoal);
+
+  --color-canvas: var(--surface-canvas);
+  --color-elevated: var(--surface-elevated);
+  --color-card: var(--surface-card);
+  --color-subtle: var(--surface-subtle);
+  --color-reading: var(--surface-reading);
+  --color-highlight: var(--surface-highlight);
+
+  --color-ink: var(--text-primary);
+  --color-body: var(--text-body);
+  --color-secondary: var(--text-secondary);
+  --color-muted: var(--text-muted);
+
+  --color-hairline: var(--border-hairline);
+  --color-border-strong: var(--border-strong);
+
+  --color-cta: var(--accent-primary);
+  --color-cta-fg: var(--accent-primary-fg);
+  --color-violet-ink: var(--accent-violet);
+  --color-apricot-ink: var(--accent-apricot);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+  }
+
+  .dark body {
+    letter-spacing: 0.006em;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  button, a, input, textarea, select {
+    &:focus-visible {
+      outline: 2px solid var(--fg-digital-violet);
+      outline-offset: 2px;
+    }
+  }
+}
+
+/* Reading prose ergonomics */
+.prose-editorial {
+  font-family: var(--font-serif);
+  color: var(--text-body);
+  font-optical-sizing: auto;
+}
+
+.prose-editorial.prose-sans {
+  font-family: var(--font-sans);
+}
+
+.prose-dropcap::first-letter {
+  font-family: var(--font-serif);
+  float: left;
+  font-size: 3.35rem;
+  line-height: 0.85;
+  padding-right: 0.65rem;
+  padding-top: 0.25rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

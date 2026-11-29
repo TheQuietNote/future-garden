@@ -1,0 +1,8 @@
+{
+  "name": "Future Garden",
+  "description": "A modern social publishing and reading platform for essays, serialized books, poetry, and community discovery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
