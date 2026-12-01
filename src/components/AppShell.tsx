@@ -8,7 +8,9 @@ import {
   Feather,
   FileEdit,
   FileText,
+  HandCoins,
   Home,
+  Layers,
   LayoutDashboard,
   Library,
   LogIn,
@@ -17,14 +19,22 @@ import {
   PenLine,
   Search,
   Settings,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Sun,
   User,
   Users,
   Wallet,
+  X,
 } from 'lucide-react';
 import { usePlatform } from '../context/PlatformContext';
-import { AppSection } from '../types/domain';
+import {
+  AppSection,
+  isAdminRole,
+  isWriterRole,
+  ROLE_LABELS,
+} from '../types/domain';
 import { Avatar } from './Avatar';
 import { BrandMark } from './BrandMark';
 
@@ -44,8 +54,11 @@ const READER_NAV: NavItem[] = [
   { id: 'discover', label: 'Discover', icon: Home },
   { id: 'following', label: 'Following', icon: Users },
   { id: 'explore', label: 'Explore', icon: Compass },
+  { id: 'collections', label: 'Collections', icon: Layers },
+  { id: 'vault', label: 'Book Vault', icon: HandCoins },
   { id: 'search', label: 'Search', icon: Search },
   { id: 'library', label: 'Library', icon: BookMarked },
+  { id: 'wallet', label: 'Wallet', icon: Wallet },
   { id: 'community', label: 'Community', icon: MessageSquare },
   { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'profile', label: 'Profile', icon: User },
@@ -59,6 +72,7 @@ const WRITER_NAV: NavItem[] = [
   { id: 'write', label: 'Publishing Workspace', icon: PenLine },
   { id: 'writer-analytics', label: 'Analytics', icon: BarChart3 },
   { id: 'writer-earnings', label: 'Earnings', icon: Wallet },
+  { id: 'writer-vault', label: 'Book Vault', icon: HandCoins },
   { id: 'profile', label: 'Profile', icon: User },
 ];
 
@@ -93,14 +107,36 @@ export function AppShell({
     currentUser,
     authLoading,
     unreadNotificationsCount,
+    walletSummary,
     toastMessage,
+    accessDeniedMessage,
+    clearAccessDenied,
+    becomeWriter,
   } = usePlatform();
 
+  const [activatingWriter, setActivatingWriter] = React.useState(false);
+
   const isWriterMode = workspace === 'writer';
+  const isAdmin = isAdminRole(currentUser?.role);
+  const canUseWriterTools = isWriterRole(currentUser?.role);
+  const isWriterRoute =
+    route.section === 'writer-overview' ||
+    route.section === 'writer-publications' ||
+    route.section === 'writer-drafts' ||
+    route.section === 'writer-books' ||
+    route.section === 'write' ||
+    route.section === 'writer-analytics' ||
+    route.section === 'writer-earnings' ||
+    route.section === 'writer-vault';
+
   const primaryNav = isWriterMode ? WRITER_NAV : READER_NAV;
   const mobileNav = isWriterMode ? MOBILE_WRITER_NAV : MOBILE_READER_NAV;
 
-  const isActive = (id: AppSection) => route.section === id;
+  const isActive = (id: AppSection) =>
+    route.section === id ||
+    (id === 'admin' && route.section === 'admin-users') ||
+    (id === 'collections' && route.section === 'collection') ||
+    (id === 'wallet' && route.section === 'wallet-checkout');
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col">
@@ -142,6 +178,28 @@ export function AppShell({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => navigate('admin')}
+              aria-label="Open Admin Dashboard"
+              title="Admin Dashboard"
+              className="min-h-[36px] min-w-[36px] rounded-md inline-flex items-center justify-center text-violet-ink hover:bg-subtle/70 transition-colors cursor-pointer"
+            >
+              <ShieldCheck className="w-[17px] h-[17px]" />
+            </button>
+          )}
+          {!isWriterMode && currentUser && (
+            <button
+              type="button"
+              onClick={() => navigate('wallet')}
+              aria-label="Open Reader Wallet"
+              className="min-h-[36px] px-2 rounded-md inline-flex items-center gap-1 text-xs font-mono font-semibold text-deep-teal dark:text-fresh-mint hover:bg-subtle/70 transition-colors cursor-pointer tabular-nums"
+            >
+              <Wallet className="w-3.5 h-3.5 shrink-0" />
+              <span>{walletSummary ? walletSummary.totalTokensBalance : 0}</span>
+            </button>
+          )}
           {!isWriterMode && (
             <button
               type="button"
@@ -324,6 +382,11 @@ export function AppShell({
                         {unreadNotificationsCount}
                       </span>
                     )}
+                    {item.id === 'wallet' && currentUser && walletSummary && (
+                      <span className="hidden lg:inline font-mono text-[11px] tabular-nums text-deep-teal dark:text-fresh-mint font-semibold">
+                        {walletSummary.totalTokensBalance}T
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -378,20 +441,65 @@ export function AppShell({
 
             {currentUser ? (
               <>
-                {currentUser.role === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => navigate('admin-monetization')}
-                    className={`w-full min-h-[36px] px-3 rounded-lg flex items-center justify-center lg:justify-start gap-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                      isActive('admin-monetization')
-                        ? 'bg-highlight text-ink font-semibold'
-                        : 'text-secondary hover:text-ink hover:bg-subtle/70'
-                    }`}
-                    title="Admin Monetization & Payments"
-                  >
-                    <ShieldCheck className="w-4 h-4 shrink-0 text-violet-ink" />
-                    <span className="hidden lg:inline">Admin Finance</span>
-                  </button>
+                {isAdmin && (
+                  <div className="pb-2 mb-1.5 border-b border-hairline space-y-1">
+                    <div className="hidden lg:flex items-center justify-between px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-violet-ink">
+                      <span>Admin Dashboard</span>
+                      <span>{ROLE_LABELS[currentUser.role ?? 'admin']}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigate('admin')}
+                      className={`w-full min-h-[36px] px-3 rounded-lg flex items-center justify-center lg:justify-start gap-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive('admin')
+                          ? 'bg-highlight text-ink font-semibold'
+                          : 'text-secondary hover:text-ink hover:bg-subtle/70'
+                      }`}
+                      title="Admin Dashboard & Role Governance"
+                    >
+                      <ShieldCheck className="w-4 h-4 shrink-0 text-violet-ink" />
+                      <span className="hidden lg:inline">Admin Dashboard</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('admin-vault')}
+                      className={`w-full min-h-[36px] px-3 rounded-lg flex items-center justify-center lg:justify-start gap-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive('admin-vault')
+                          ? 'bg-highlight text-ink font-semibold'
+                          : 'text-secondary hover:text-ink hover:bg-subtle/70'
+                      }`}
+                      title="Admin Book Vault Pending Review"
+                    >
+                      <HandCoins className="w-4 h-4 shrink-0 text-violet-ink" />
+                      <span className="hidden lg:inline">Book Vault Review</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('admin-monetization')}
+                      className={`w-full min-h-[36px] px-3 rounded-lg flex items-center justify-center lg:justify-start gap-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive('admin-monetization')
+                          ? 'bg-highlight text-ink font-semibold'
+                          : 'text-secondary hover:text-ink hover:bg-subtle/70'
+                      }`}
+                      title="Admin Monetization & Wallets"
+                    >
+                      <Wallet className="w-4 h-4 shrink-0 text-violet-ink" />
+                      <span className="hidden lg:inline">Admin Finance</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigate('admin-discovery')}
+                      className={`w-full min-h-[36px] px-3 rounded-lg flex items-center justify-center lg:justify-start gap-3 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive('admin-discovery')
+                          ? 'bg-highlight text-ink font-semibold'
+                          : 'text-secondary hover:text-ink hover:bg-subtle/70'
+                      }`}
+                      title="Admin Discovery & Editorial Controls"
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0 text-violet-ink" />
+                      <span className="hidden lg:inline">Admin Discovery</span>
+                    </button>
+                  </div>
                 )}
                 <button
                   type="button"
@@ -444,7 +552,74 @@ export function AppShell({
                 : 'max-w-[960px] mx-auto px-4 sm:px-8 py-6 sm:py-8'
             }
           >
-            {children}
+            {accessDeniedMessage && (
+              <div
+                role="alert"
+                className="mb-6 p-4 rounded-xl bg-elevated border border-apricot/70 flex items-start justify-between gap-3 text-xs text-ink"
+              >
+                <div className="flex items-start gap-2.5">
+                  <ShieldAlert className="w-4 h-4 text-apricot-ink shrink-0 mt-0.5" />
+                  <div className="leading-relaxed">
+                    <strong className="font-semibold">Access Restricted:</strong>{' '}
+                    {accessDeniedMessage}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={clearAccessDenied}
+                  aria-label="Dismiss access denied message"
+                  className="text-muted hover:text-ink cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            {isWriterRoute && !authLoading && currentUser && !canUseWriterTools ? (
+              <section className="max-w-lg mx-auto py-14 text-center space-y-4">
+                <div className="w-12 h-12 rounded-full bg-elevated border border-hairline mx-auto flex items-center justify-center text-deep-teal dark:text-fresh-mint">
+                  <Feather className="w-5 h-5" />
+                </div>
+                <div className="font-mono text-[11px] uppercase tracking-wider text-muted">
+                  Current Role: Reader
+                </div>
+                <h1 className="font-serif text-2xl font-semibold text-ink">
+                  Activate Writer Capabilities
+                </h1>
+                <p className="text-sm text-secondary leading-relaxed">
+                  Your account currently has the <strong>Reader</strong> role, which includes
+                  reading, discovery, library, wallet, and community features. Activate the{' '}
+                  <strong>Writer</strong> role to publish essays, books, poetry, track analytics,
+                  earn from readers, and create Book Vault campaigns.
+                </p>
+                <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    disabled={activatingWriter}
+                    onClick={async () => {
+                      setActivatingWriter(true);
+                      try {
+                        await becomeWriter();
+                      } finally {
+                        setActivatingWriter(false);
+                      }
+                    }}
+                    className="px-5 py-2.5 rounded-lg bg-cta text-cta-fg text-xs font-semibold cursor-pointer disabled:opacity-60"
+                  >
+                    {activatingWriter ? 'Activating...' : 'Enable Writer Account'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchWorkspace('reader', 'discover')}
+                    className="px-4 py-2.5 rounded-lg border border-hairline text-xs font-medium text-secondary hover:text-ink cursor-pointer"
+                  >
+                    Stay in Reader Workspace
+                  </button>
+                </div>
+              </section>
+            ) : (
+              children
+            )}
           </div>
         </main>
 

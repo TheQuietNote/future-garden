@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, BookMarked, Check, Share2 } from 'lucide-react';
+import { ArrowLeft, Bookmark, BookMarked, Check, Settings2, Share2 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { Avatar } from '../components/Avatar';
 import { PublicationCard } from '../components/PublicationCard';
@@ -20,6 +20,7 @@ export function ReadingListPage({ listId }: ReadingListPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
 
   const loadList = useCallback(async () => {
     if (!listId) {
@@ -45,6 +46,30 @@ export function ReadingListPage({ listId }: ReadingListPageProps) {
   useEffect(() => {
     loadList();
   }, [loadList]);
+
+  const handleToggleFollowList = async () => {
+    if (!list) return;
+    if (!currentUser) {
+      showToast('Sign in to follow reading lists.');
+      navigate('auth');
+      return;
+    }
+    setFollowBusy(true);
+    try {
+      const res = await apiRequest<{ following: boolean; followersCount: number }>(
+        `/api/reading-lists/${encodeURIComponent(list.id)}/follow`,
+        { method: 'POST' },
+      );
+      setList((prev) =>
+        prev ? { ...prev, isFollowing: res.following, followersCount: res.followersCount } : prev,
+      );
+      showToast(res.following ? 'Saved reading list to your Library' : 'Removed from followed lists');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update list follow status.');
+    } finally {
+      setFollowBusy(false);
+    }
+  };
 
   const handleShare = async () => {
     if (!list) return;
@@ -110,22 +135,74 @@ export function ReadingListPage({ listId }: ReadingListPageProps) {
       </div>
 
       <header className="pb-6 border-b border-hairline space-y-4">
+        {list.coverImage && (
+          <div className="overflow-hidden rounded-lg border border-hairline max-h-60">
+            <img
+              src={list.coverImage}
+              alt={list.title}
+              className="w-full h-56 object-cover"
+            />
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="text-xs text-muted flex items-center gap-2">
+          <div className="text-xs text-muted flex flex-wrap items-center gap-2">
             <span>{list.isPublic ? 'Public reading list' : 'Private reading list'}</span>
             <span aria-hidden="true">·</span>
             <span className="tabular-nums">{list.publications?.length ?? 0} works</span>
+            {list.isPublic && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="tabular-nums">
+                  {list.followersCount ?? 0}{' '}
+                  {(list.followersCount ?? 0) === 1 ? 'follower' : 'followers'}
+                </span>
+              </>
+            )}
             <span aria-hidden="true">·</span>
             <span>Updated {list.updatedAt}</span>
           </div>
-          <button
-            type="button"
-            onClick={handleShare}
-            className="px-3.5 py-2 rounded-md border border-hairline text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer"
-          >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
-            <span>{copied ? 'Link copied' : 'Share list'}</span>
-          </button>
+
+          <div className="flex items-center gap-2">
+            {isOwner ? (
+              <button
+                type="button"
+                onClick={() => navigate('library')}
+                className="px-3.5 py-2 rounded-md border border-hairline text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Settings2 className="w-3.5 h-3.5" />
+                <span>Manage in Library</span>
+              </button>
+            ) : (
+              list.isPublic && (
+                <button
+                  type="button"
+                  disabled={followBusy}
+                  onClick={handleToggleFollowList}
+                  className={`px-3.5 py-2 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    list.isFollowing
+                      ? 'bg-highlight text-ink border border-hairline'
+                      : 'bg-cta text-cta-fg hover:opacity-90'
+                  }`}
+                >
+                  <Bookmark
+                    className="w-3.5 h-3.5"
+                    fill={list.isFollowing ? 'currentColor' : 'none'}
+                  />
+                  <span>{list.isFollowing ? 'Saved to Library' : 'Follow list'}</span>
+                </button>
+              )
+            )}
+
+            <button
+              type="button"
+              onClick={handleShare}
+              className="px-3.5 py-2 rounded-md border border-hairline text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {copied ? <Check className="w-3.5 h-3.5" /> : <Share2 className="w-3.5 h-3.5" />}
+              <span>{copied ? 'Link copied' : 'Share'}</span>
+            </button>
+          </div>
         </div>
 
         <h1 className="font-serif text-3xl sm:text-[36px] font-semibold tracking-tight text-ink">
@@ -158,10 +235,10 @@ export function ReadingListPage({ listId }: ReadingListPageProps) {
                 className={`px-4 py-2 rounded-md text-xs font-semibold cursor-pointer ${
                   isFollowingOwner
                     ? 'bg-highlight text-ink border border-hairline'
-                    : 'bg-cta text-cta-fg hover:opacity-90'
+                    : 'border border-border-strong text-ink hover:bg-subtle'
                 }`}
               >
-                {isFollowingOwner ? 'Following' : 'Follow curator'}
+                {isFollowingOwner ? 'Following curator' : 'Follow curator'}
               </button>
             )}
           </div>

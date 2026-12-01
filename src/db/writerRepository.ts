@@ -13,9 +13,9 @@ import {
   mapUserRow,
 } from './shared.ts';
 import { hydratePublications, listWriters, updateUserProfile } from './repository.ts';
-import {
+import { formatMoneyMinor, normalizeUserRole } from '../types/domain.ts';
+import type {
   BookState,
-  formatMoneyMinor,
   OnboardingIntent,
   Publication,
   PublicationFormat,
@@ -179,6 +179,17 @@ export async function updateOnboardingStateRecord(
       }
       if (!payload.lastWorkspace) {
         updateSet.lastWorkspace = payload.intent === 'writing' ? 'writer' : 'reader';
+      }
+      // Safely promote ordinary 'reader' accounts to 'writer' when writing intent is selected; never touch admin/super_admin.
+      if (payload.intent === 'writing' || payload.intent === 'both') {
+        const currentRows = await db
+          .select({ role: users.role })
+          .from(users)
+          .where(eq(users.uid, uid))
+          .limit(1);
+        if (currentRows[0] && normalizeUserRole(currentRows[0].role) === 'reader') {
+          updateSet.role = 'writer';
+        }
       }
     }
 
@@ -385,11 +396,11 @@ export async function getWriterOverviewRecord(authorUid: string): Promise<Writer
     }
 
     for (const n of recentNotifRows) {
-      if (n.type !== 'like' && n.type !== 'follow') continue;
+      if (n.type !== 'like' && n.type !== 'follow' && n.type !== 'purchase') continue;
       const pub = n.publicationId ? pubMap.get(n.publicationId) : undefined;
       interactions.push({
         id: `notif-${n.id}`,
-        kind: n.type === 'like' ? 'like' : 'follow',
+        kind: n.type === 'like' ? 'like' : n.type === 'purchase' ? 'purchase' : 'follow',
         actor: actorMap.get(n.actorUid),
         publicationId: n.publicationId,
         publicationTitle: pub?.title ?? null,
@@ -402,13 +413,17 @@ export async function getWriterOverviewRecord(authorUid: string): Promise<Writer
 
     interactions.sort((a, b) => b.sortTs - a.sortTs);
 
+    const topLevelWorks = hydrated.filter((p) => p.format !== 'chapter');
     const summary = {
-      totalPublications: hydrated.length,
-      publishedCount: hydrated.filter((p) => p.status === 'published').length,
+      totalPublications: topLevelWorks.length,
+      publishedCount: topLevelWorks.filter(
+        (p) => p.status === 'published' || (p.format === 'book' && (p.publishedChaptersCount ?? 0) > 0),
+      ).length,
+      paidCount: hydrated.filter((p) => p.accessTier === 'paid').length,
       draftCount: hydrated.filter((p) => p.status === 'draft').length,
       archivedCount: hydrated.filter((p) => p.status === 'archived').length,
       unlistedCount: hydrated.filter((p) => p.status === 'unlisted').length,
-      booksCount: hydrated.filter((p) => p.format === 'book' || p.format === 'series').length,
+      booksCount: topLevelWorks.filter((p) => p.format === 'book').length,
       followersCount: followCounts.followers.get(authorUid) ?? 0,
       totalViews: hydrated.reduce((sum, p) => sum + p.viewsCount, 0),
       totalLikes: hydrated.reduce((sum, p) => sum + p.likesCount, 0),
@@ -417,14 +432,16 @@ export async function getWriterOverviewRecord(authorUid: string): Promise<Writer
       totalWords: hydrated.reduce((sum, p) => sum + p.wordCount, 0),
     };
 
-    const topPublications = [...hydrated]
-      .filter((p) => p.status === 'published')
+    const topPublications = [...topLevelWorks]
+      .filter(
+        (p) => p.status === 'published' || (p.format === 'book' && (p.publishedChaptersCount ?? 0) > 0),
+      )
       .sort((a, b) => b.viewsCount + b.likesCount * 8 - (a.viewsCount + a.likesCount * 8))
       .slice(0, 5);
 
     return {
       summary,
-      recentPublications: hydrated.slice(0, 6),
+      recentPublications: topLevelWorks.slice(0, 6),
       topPublications,
       recentInteractions: interactions.slice(0, 8).map(({ sortTs: _s, ...rest }) => rest),
     };
@@ -440,16 +457,19 @@ export async function getWriterBooksRecord(authorUid: string): Promise<WriterBoo
       .select()
       .from(publications)
       .where(eq(publications.authorUid, authorUid))
-      .orderBy(asc(publications.chapterNumber), desc(publications.updatedAt));
+      .orderBy(asc(publications.chapterNumber), asc(publications.createdAt));
 
+    const updatedMsById = new Map(ownRows.map((r) => [r.id, r.updatedAt.getTime()]));
+    const createdMsById = new Map(ownRows.map((r) => [r.id, r.createdAt.getTime()]));
     const hydrated = await hydratePublications(ownRows, authorUid);
+
     const books = hydrated
       .filter((p) => p.format === 'book' || p.format === 'series')
-      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      .sort((a, b) => (updatedMsById.get(b.id) ?? 0) - (updatedMsById.get(a.id) ?? 0));
 
     const chaptersByBook = new Map<string, Publication[]>();
     for (const p of hydrated) {
-      if (p.parentBookId) {
+      if (p.format === 'chapter' && p.parentBookId) {
         const list = chaptersByBook.get(p.parentBookId) ?? [];
         list.push(p);
         chaptersByBook.set(p.parentBookId, list);
@@ -459,7 +479,9 @@ export async function getWriterBooksRecord(authorUid: string): Promise<WriterBoo
     return books.map((book) => ({
       book,
       chapters: (chaptersByBook.get(book.id) ?? []).sort(
-        (a, b) => (a.chapterNumber ?? 999) - (b.chapterNumber ?? 999),
+        (a, b) =>
+          (a.chapterNumber ?? 999) - (b.chapterNumber ?? 999) ||
+          (createdMsById.get(a.id) ?? 0) - (createdMsById.get(b.id) ?? 0),
       ),
     }));
   } catch (error) {
@@ -580,6 +602,12 @@ export async function quickUpdatePublicationRecord(
         if (!market) {
           throw new AppError(400, `Unsupported currency "${curr}".`);
         }
+        if (!market.enabled || market.providerAvailability === 'requires_additional_provider' || market.providerCode === 'unassigned') {
+          throw new AppError(
+            400,
+            `Paid pricing in ${market.countryName} (${market.currency}) is unavailable until an additional payment provider is configured.`,
+          );
+        }
         const price =
           patch.priceMinor !== undefined && patch.priceMinor !== null
             ? Math.round(Number(patch.priceMinor))
@@ -599,10 +627,17 @@ export async function quickUpdatePublicationRecord(
     if (typeof patch.freePreviewPercent === 'number' && Number.isFinite(patch.freePreviewPercent)) {
       updateSet.freePreviewPercent = Math.max(10, Math.min(60, Math.round(patch.freePreviewPercent)));
     }
-    if (patch.bookState === 'ongoing' || patch.bookState === 'completed') {
+    if (
+      (patch.bookState === 'ongoing' || patch.bookState === 'completed') &&
+      (existing[0].format === 'book' || existing[0].format === 'series')
+    ) {
       updateSet.bookState = patch.bookState;
     }
-    if (typeof patch.chapterNumber === 'number' && Number.isFinite(patch.chapterNumber)) {
+    if (
+      typeof patch.chapterNumber === 'number' &&
+      Number.isFinite(patch.chapterNumber) &&
+      existing[0].format === 'chapter'
+    ) {
       updateSet.chapterNumber = Math.max(1, Math.floor(patch.chapterNumber));
     }
 
@@ -652,16 +687,19 @@ export async function getWriterAnalyticsRecord(
       { format: PublicationFormat; count: number; views: number; likes: number }
     >();
     for (const p of hydrated) {
-      const entry = formatMap.get(p.format) ?? {
-        format: p.format,
+      const bucketFormat: PublicationFormat = p.format === 'chapter' ? 'book' : p.format;
+      const entry = formatMap.get(bucketFormat) ?? {
+        format: bucketFormat,
         count: 0,
         views: 0,
         likes: 0,
       };
-      entry.count += 1;
+      if (p.format !== 'chapter') {
+        entry.count += 1;
+      }
       entry.views += p.viewsCount;
       entry.likes += p.likesCount;
-      formatMap.set(p.format, entry);
+      formatMap.set(bucketFormat, entry);
     }
 
     const focusedPublication = focusPublicationId

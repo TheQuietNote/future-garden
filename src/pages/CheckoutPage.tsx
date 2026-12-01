@@ -23,6 +23,8 @@ interface CheckoutPageProps {
 interface TransactionSummary {
   transactionId: string;
   txRef: string;
+  providerCode: string;
+  providerDisplayName: string;
   status: PaymentTransactionStatus;
   environment: PaymentEnvironment;
   isTest: boolean;
@@ -39,7 +41,7 @@ interface TransactionSummary {
   failureReason: string | null;
   verificationSource: string | null;
   verifiedAt: string | null;
-  flutterwaveApiConfigured: boolean;
+  apiConfigured: boolean;
   checkoutUrl: string | null;
 }
 
@@ -58,10 +60,10 @@ const METHOD_LABELS: Record<string, string> = {
   card: 'Debit / Credit Card',
   bank_transfer: 'Bank Transfer',
   ussd: 'USSD',
-  account: 'Direct Bank Account',
-  mobile_money_ghana: 'Ghana Mobile Money (MTN / Telecel / AT)',
-  mpesa: 'M-Pesa',
-  mobile_money_rwanda: 'Rwanda Mobile Money (MTN / Airtel)',
+  bank: 'Pay with Bank',
+  qr: 'QR Code',
+  mobile_money: 'Mobile Money (MTN / Telecel / AirtelTigo / M-Pesa)',
+  eft: 'EFT',
 };
 
 export function CheckoutPage({ txRef }: CheckoutPageProps) {
@@ -75,15 +77,15 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
   const [selectedMethod, setSelectedMethod] = useState<string>('card');
   const [autoVerifiedOnce, setAutoVerifiedOnce] = useState(false);
 
-  // Extract optional Flutterwave redirect params from hash or search string
+  // Extract optional Paystack redirect params (`reference` / `trxref`) from hash or search string
   const redirectParams = useMemo(() => {
     const hashQuery = window.location.hash.includes('?')
       ? window.location.hash.slice(window.location.hash.indexOf('?'))
       : '';
     const params = new URLSearchParams(hashQuery || window.location.search);
     return {
+      reference: params.get('reference') || params.get('trxref'),
       status: params.get('status'),
-      transactionId: params.get('transaction_id'),
     };
   }, []);
 
@@ -151,19 +153,19 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
     [loadTransaction, refreshDiscover, showToast, txRef],
   );
 
-  // Auto-verify upon returning from Flutterwave hosted checkout with transaction_id
+  // Auto-verify upon returning from Paystack hosted checkout with reference/trxref
   useEffect(() => {
     if (
       !autoVerifiedOnce &&
       tx &&
       tx.status === 'pending' &&
-      tx.flutterwaveApiConfigured &&
-      (redirectParams.transactionId || redirectParams.status)
+      tx.apiConfigured &&
+      (redirectParams.reference || redirectParams.status)
     ) {
       setAutoVerifiedOnce(true);
-      runServerVerify({ providerTransactionId: redirectParams.transactionId });
+      runServerVerify();
     }
-  }, [autoVerifiedOnce, redirectParams.status, redirectParams.transactionId, runServerVerify, tx]);
+  }, [autoVerifiedOnce, redirectParams.reference, redirectParams.status, runServerVerify, tx]);
 
   const handleRetryCheckout = async () => {
     if (!tx?.publicationId) {
@@ -175,13 +177,13 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
       const next = await apiRequest<{
         txRef: string;
         checkoutUrl: string;
-        mode: 'flutterwave_hosted' | 'test_simulator';
+        mode: 'provider_hosted' | 'test_simulator';
       }>('/api/payments/checkout', {
         method: 'POST',
         body: { publicationId: tx.publicationId },
         requireToken: true,
       });
-      if (next.mode === 'flutterwave_hosted' && /^https?:\/\//i.test(next.checkoutUrl)) {
+      if (next.mode === 'provider_hosted' && /^https?:\/\//i.test(next.checkoutUrl)) {
         window.location.assign(next.checkoutUrl);
       } else {
         navigate('checkout', next.txRef);
@@ -261,7 +263,7 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
                   <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
                     <CreditCard className="w-3.5 h-3.5" />
-                    <span>Flutterwave Checkout · {tx.countryName}</span>
+                    <span>{tx.providerDisplayName || 'Paystack'} Checkout · {tx.countryName}</span>
                   </span>
                   <span className="font-mono text-[11px]">{tx.txRef}</span>
                 </div>
@@ -337,9 +339,9 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
                         <div>
                           <span className="font-semibold text-ink">Test Mode Active:</span> No real
                           money is charged.{' '}
-                          {tx.flutterwaveApiConfigured
-                            ? 'Complete checkout in Flutterwave Sandbox and return here for server-side verification.'
-                            : 'Flutterwave API keys are not yet configured in environment secrets, so you can exercise every real server-side verification path below.'}
+                          {tx.apiConfigured
+                            ? `Complete checkout in ${tx.providerDisplayName || 'Paystack'} Test Mode and return here for server-side verification.`
+                            : 'PAYSTACK_SECRET_KEY is not yet configured in environment secrets, so you can exercise every real server-side verification path below.'}
                         </div>
                       </div>
                     )}
@@ -367,7 +369,7 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
                       </div>
                     </div>
 
-                    {tx.flutterwaveApiConfigured ? (
+                    {tx.apiConfigured ? (
                       <div className="space-y-3 pt-2 border-t border-hairline">
                         {tx.checkoutUrl && /^https?:\/\//i.test(tx.checkoutUrl) && (
                           <button
@@ -375,21 +377,19 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
                             onClick={() => window.location.assign(tx.checkoutUrl!)}
                             className="w-full py-3 rounded-lg bg-cta text-cta-fg text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer"
                           >
-                            Continue to Flutterwave Checkout
+                            Continue to {tx.providerDisplayName || 'Paystack'} Checkout
                           </button>
                         )}
                         <button
                           type="button"
                           disabled={verifying}
-                          onClick={() =>
-                            runServerVerify({ providerTransactionId: redirectParams.transactionId })
-                          }
+                          onClick={() => runServerVerify()}
                           className="w-full py-2.5 rounded-lg border border-border-strong text-xs font-semibold text-ink hover:bg-subtle inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                         >
                           <RefreshCw className={`w-3.5 h-3.5 ${verifying ? 'animate-spin' : ''}`} />
                           <span>
                             {verifying
-                              ? 'Verifying with Flutterwave...'
+                              ? `Verifying with ${tx.providerDisplayName || 'Paystack'}...`
                               : 'Already paid? Verify transaction server-side'}
                           </span>
                         </button>
@@ -397,7 +397,7 @@ export function CheckoutPage({ txRef }: CheckoutPageProps) {
                     ) : (
                       <div className="space-y-3 pt-2 border-t border-hairline">
                         <div className="text-xs font-semibold text-ink">
-                          Flutterwave Sandbox Verification Actions
+                          Paystack Test-Mode Verification Actions
                         </div>
                         <button
                           type="button"

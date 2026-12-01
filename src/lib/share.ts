@@ -1,6 +1,12 @@
 import { apiRequest } from './api';
 
-export type ShareTargetType = 'publication' | 'profile' | 'community_post' | 'reading_list';
+export type ShareTargetType =
+  | 'publication'
+  | 'profile'
+  | 'community_post'
+  | 'reading_list'
+  | 'vault_campaign'
+  | 'collection';
 
 export function buildShareUrl(targetType: ShareTargetType, slugOrId: string): string {
   const base = `${window.location.origin}${window.location.pathname}`;
@@ -14,6 +20,10 @@ export function buildShareUrl(targetType: ShareTargetType, slugOrId: string): st
       return `${base}#/community/${encoded}`;
     case 'reading_list':
       return `${base}#/list/${encoded}`;
+    case 'vault_campaign':
+      return `${base}#/vault/${encoded}`;
+    case 'collection':
+      return `${base}#/collection/${encoded}`;
   }
 }
 

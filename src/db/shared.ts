@@ -1,7 +1,8 @@
 import { inArray, sql } from 'drizzle-orm';
 import { db } from './index.ts';
 import { follows, users } from './schema.ts';
-import { CoverTheme, UserProfile } from '../types/domain.ts';
+import { normalizeUserRole } from '../types/domain.ts';
+import type { CoverTheme, UserProfile } from '../types/domain.ts';
 
 export const VALID_THEMES = new Set<CoverTheme>(['teal', 'mint', 'violet', 'apricot', 'forest']);
 
@@ -107,7 +108,9 @@ export function mapUserRow(
           showReadingActivity: row.showReadingActivity,
           showCommunityActivity: row.showCommunityActivity,
           showFollowersList: row.showFollowersList,
+          showPublicReviews: row.showPublicReviews,
           allowComments: row.allowComments,
+          followedTopics: row.followedTopics ?? [],
           onboardingCompleted: row.onboardingCompleted,
           onboardingStep: row.onboardingStep,
           onboardingIntent:
@@ -122,12 +125,13 @@ export function mapUserRow(
           lastWorkspace: (row.lastWorkspace === 'writer' ? 'writer' : 'reader') as
             | 'reader'
             | 'writer',
-          role: (row.role === 'admin' ? 'admin' : 'user') as 'user' | 'admin',
+          role: normalizeUserRole(row.role),
         }
       : {
           showReadingActivity: row.showReadingActivity,
           showCommunityActivity: row.showCommunityActivity,
           showFollowersList: row.showFollowersList,
+          showPublicReviews: row.showPublicReviews,
           allowComments: row.allowComments,
         }),
     location: row.location,
@@ -149,6 +153,7 @@ export function mapUserRow(
     followingCount,
     joinedDate: row.createdAt.toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
     isEmergingVoice: row.isEmergingVoice,
+    isFeaturedWriter: row.isFeaturedWriter,
     isCurrentUser: isOwner,
   };
 }

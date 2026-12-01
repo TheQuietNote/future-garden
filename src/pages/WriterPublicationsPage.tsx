@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
+  Coins,
   Eye,
   PenLine,
   Search,
@@ -9,7 +10,12 @@ import {
 import { AppShell } from '../components/AppShell';
 import { usePlatform } from '../context/PlatformContext';
 import { apiRequest } from '../lib/api';
-import { Publication, PublicationFormat, PublicationStatus } from '../types/domain';
+import {
+  AccessTier,
+  Publication,
+  PublicationFormat,
+  PublicationStatus,
+} from '../types/domain';
 
 const FORMAT_FILTERS: { id: 'all' | PublicationFormat; label: string }[] = [
   { id: 'all', label: 'All formats' },
@@ -39,6 +45,7 @@ export function WriterPublicationsPage() {
   const [loading, setLoading] = useState(true);
   const [formatFilter, setFormatFilter] = useState<'all' | PublicationFormat>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | PublicationStatus>('all');
+  const [accessFilter, setAccessFilter] = useState<'all' | AccessTier>('all');
   const [query, setQuery] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -74,6 +81,7 @@ export function WriterPublicationsPage() {
     return works.filter((pub) => {
       if (formatFilter !== 'all' && pub.format !== formatFilter) return false;
       if (statusFilter !== 'all' && pub.status !== statusFilter) return false;
+      if (accessFilter !== 'all' && pub.accessTier !== accessFilter) return false;
       if (
         q &&
         !pub.title.toLowerCase().includes(q) &&
@@ -84,7 +92,7 @@ export function WriterPublicationsPage() {
       }
       return true;
     });
-  }, [works, formatFilter, statusFilter, query]);
+  }, [works, formatFilter, statusFilter, accessFilter, query]);
 
   const handleStatusChange = async (pub: Publication, nextStatus: PublicationStatus) => {
     setBusyId(pub.id);
@@ -213,25 +221,50 @@ export function WriterPublicationsPage() {
           </div>
         </div>
 
-        {/* Format filter row */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
-          {FORMAT_FILTERS.map((f) => {
-            const active = formatFilter === f.id;
-            return (
+        {/* Format & Access filter row */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
+            {FORMAT_FILTERS.map((f) => {
+              const active = formatFilter === f.id;
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setFormatFilter(f.id)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-highlight text-ink font-semibold'
+                      : 'text-muted hover:text-ink hover:bg-subtle/70'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {(
+              [
+                { id: 'all', label: 'All access' },
+                { id: 'free', label: 'Free' },
+                { id: 'paid', label: 'Paid' },
+              ] as const
+            ).map((opt) => (
               <button
-                key={f.id}
+                key={opt.id}
                 type="button"
-                onClick={() => setFormatFilter(f.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                  active
-                    ? 'bg-highlight text-ink font-semibold'
+                onClick={() => setAccessFilter(opt.id)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                  accessFilter === opt.id
+                    ? 'bg-highlight text-ink font-semibold border border-border-strong'
                     : 'text-muted hover:text-ink hover:bg-subtle/70'
                 }`}
               >
-                {f.label}
+                {opt.label}
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
       </section>
 
@@ -264,6 +297,7 @@ export function WriterPublicationsPage() {
                 onClick={() => {
                   setFormatFilter('all');
                   setStatusFilter('all');
+                  setAccessFilter('all');
                   setQuery('');
                 }}
                 className="text-xs font-medium text-ink underline underline-offset-4 cursor-pointer"
@@ -291,6 +325,16 @@ export function WriterPublicationsPage() {
                   </div>
                   <div className="text-xs text-muted flex flex-wrap items-center gap-x-2 gap-y-0.5 tabular-nums">
                     <span className="capitalize font-medium text-secondary">{pub.format}</span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        pub.accessTier === 'paid'
+                          ? 'font-mono font-semibold text-apricot-ink'
+                          : 'text-secondary'
+                      }
+                    >
+                      {pub.accessTier === 'paid' ? pub.priceLabel || 'Paid' : 'Free'}
+                    </span>
                     {pub.chapterNumber && (
                       <>
                         <span aria-hidden="true">·</span>
@@ -353,6 +397,17 @@ export function WriterPublicationsPage() {
                     <BarChart3 className="w-3.5 h-3.5" />
                     <span>Analytics</span>
                   </button>
+
+                  {pub.accessTier === 'paid' && (
+                    <button
+                      type="button"
+                      onClick={() => navigate('writer-earnings')}
+                      className="px-2.5 py-1.5 rounded-md text-xs font-medium text-secondary hover:text-ink hover:bg-subtle inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Coins className="w-3.5 h-3.5" />
+                      <span>Earnings</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

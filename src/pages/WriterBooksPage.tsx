@@ -15,7 +15,9 @@ import { apiRequest } from '../lib/api';
 import {
   AccessTier,
   BookState,
+  CountryPaymentConfigItem,
   CoverTheme,
+  formatMoneyMinor,
   GENRE_LIST,
   Publication,
   PublicationStatus,
@@ -23,6 +25,17 @@ import {
 } from '../types/domain';
 
 const COVER_THEMES: CoverTheme[] = ['teal', 'mint', 'violet', 'apricot', 'forest'];
+
+function toMinorUnits(majorStr: string, minorUnits: number): number {
+  const num = Number(majorStr);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return minorUnits === 0 ? Math.round(num) : Math.round(num * 10 ** minorUnits);
+}
+
+function toMajorString(priceMinor: number | null | undefined, minorUnits: number): string {
+  if (!priceMinor || priceMinor <= 0) return '';
+  return minorUnits === 0 ? String(priceMinor) : String(priceMinor / 10 ** minorUnits);
+}
 
 export function WriterBooksPage() {
   const { currentUser, authLoading, navigate, openPublication, refreshDiscover, showToast } =
@@ -34,6 +47,8 @@ export function WriterBooksPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  const [markets, setMarkets] = useState<CountryPaymentConfigItem[]>([]);
+
   // Create new book modal/drawer inline panel
   const [showCreateBook, setShowCreateBook] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -41,6 +56,8 @@ export function WriterBooksPage() {
   const [newFormat, setNewFormat] = useState<'book' | 'series'>('book');
   const [newGenre, setNewGenre] = useState<string>('Fiction');
   const [newAccessTier, setNewAccessTier] = useState<AccessTier>('free');
+  const [newCurrency, setNewCurrency] = useState<string>('NGN');
+  const [newPriceMajor, setNewPriceMajor] = useState<string>('2500');
   const [newCoverTheme, setNewCoverTheme] = useState<CoverTheme>('teal');
   const [creatingBook, setCreatingBook] = useState(false);
 
@@ -48,7 +65,13 @@ export function WriterBooksPage() {
   const [showAddChapter, setShowAddChapter] = useState(false);
   const [chapterTitle, setChapterTitle] = useState('');
   const [chapterAccessTier, setChapterAccessTier] = useState<AccessTier>('free');
+  const [chapterCurrency, setChapterCurrency] = useState<string>('NGN');
+  const [chapterPriceMajor, setChapterPriceMajor] = useState<string>('500');
   const [creatingChapter, setCreatingChapter] = useState(false);
+
+  // Inline quick price editor for selected book
+  const [bookCurrencyInput, setBookCurrencyInput] = useState<string>('NGN');
+  const [bookPriceMajorInput, setBookPriceMajorInput] = useState<string>('');
 
   const loadBooks = useCallback(async () => {
     if (!currentUser) {
@@ -75,6 +98,12 @@ export function WriterBooksPage() {
   }, [currentUser]);
 
   useEffect(() => {
+    apiRequest<{ markets: CountryPaymentConfigItem[] }>('/api/monetization/config')
+      .then((res) => setMarkets(res.markets))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
     if (!authLoading) {
       loadBooks();
     }
@@ -85,12 +114,33 @@ export function WriterBooksPage() {
     [books, selectedBookId],
   );
 
+  useEffect(() => {
+    if (!activeEntry) return;
+    const curr = activeEntry.book.currency ?? 'NGN';
+    const market = markets.find((m) => m.currency === curr);
+    const minorUnits = market?.minorUnits ?? (curr === 'RWF' ? 0 : 2);
+    setBookCurrencyInput(curr);
+    setBookPriceMajorInput(
+      toMajorString(activeEntry.book.priceMinor, minorUnits) ||
+        toMajorString(market?.minTransactionMinor ?? 10000, minorUnits),
+    );
+  }, [activeEntry, markets]);
+
   const handleCreateBook = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) {
       showToast('Enter a title for your book or series.');
       return;
     }
+    const selectedMarket = markets.find((m) => m.currency === newCurrency);
+    const minorUnits = selectedMarket?.minorUnits ?? (newCurrency === 'RWF' ? 0 : 2);
+    const priceMinor =
+      newAccessTier === 'paid' ? toMinorUnits(newPriceMajor, minorUnits) : null;
+    if (newAccessTier === 'paid' && (!priceMinor || priceMinor <= 0)) {
+      showToast('Enter a valid price for your paid book.');
+      return;
+    }
+
     setCreatingBook(true);
     try {
       const res = await apiRequest<{ publication: Publication }>('/api/publications', {
@@ -103,6 +153,9 @@ export function WriterBooksPage() {
           status: 'draft',
           bookState: 'ongoing',
           accessTier: newAccessTier,
+          currency: newAccessTier === 'paid' ? newCurrency : null,
+          priceMinor: newAccessTier === 'paid' ? priceMinor : null,
+          freePreviewPercent: 25,
           genres: [newGenre],
           tags: [],
           coverTheme: newCoverTheme,
@@ -132,6 +185,15 @@ export function WriterBooksPage() {
     const nextNumber = activeEntry.chapters.length + 1;
     const resolvedTitle = chapterTitle.trim() || `Chapter ${nextNumber}`;
 
+    const selectedMarket = markets.find((m) => m.currency === chapterCurrency);
+    const minorUnits = selectedMarket?.minorUnits ?? (chapterCurrency === 'RWF' ? 0 : 2);
+    const priceMinor =
+      chapterAccessTier === 'paid' ? toMinorUnits(chapterPriceMajor, minorUnits) : null;
+    if (chapterAccessTier === 'paid' && (!priceMinor || priceMinor <= 0)) {
+      showToast('Enter a valid price for this paid chapter.');
+      return;
+    }
+
     setCreatingChapter(true);
     try {
       const res = await apiRequest<{ publication: Publication }>('/api/publications', {
@@ -144,6 +206,9 @@ export function WriterBooksPage() {
           parentBookId: activeEntry.book.id,
           chapterNumber: nextNumber,
           accessTier: chapterAccessTier,
+          currency: chapterAccessTier === 'paid' ? chapterCurrency : null,
+          priceMinor: chapterAccessTier === 'paid' ? priceMinor : null,
+          freePreviewPercent: 25,
           genres: activeEntry.book.genres.length > 0 ? activeEntry.book.genres : ['Fiction'],
           tags: activeEntry.book.tags ?? [],
           coverTheme: activeEntry.book.coverTheme,
@@ -170,6 +235,8 @@ export function WriterBooksPage() {
     patch: {
       status?: PublicationStatus;
       accessTier?: AccessTier;
+      priceMinor?: number | null;
+      currency?: string | null;
       bookState?: BookState | null;
     },
     successMsg: string,
@@ -346,14 +413,14 @@ export function WriterBooksPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium text-ink mb-1">Access setting</label>
+              <label className="block text-xs font-medium text-ink mb-1">Access &amp; pricing</label>
               <select
                 value={newAccessTier}
                 onChange={(e) => setNewAccessTier(e.target.value === 'paid' ? 'paid' : 'free')}
                 className="w-full px-3 py-2 rounded-lg bg-canvas border border-hairline text-xs text-ink"
               >
                 <option value="free">Free to read</option>
-                <option value="paid">Paid tier (readiness)</option>
+                <option value="paid">Paid edition</option>
               </select>
             </div>
             <div>
@@ -371,6 +438,62 @@ export function WriterBooksPage() {
               </select>
             </div>
           </div>
+
+          {newAccessTier === 'paid' && (
+            <div className="p-3.5 rounded-lg bg-elevated border border-hairline grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-ink mb-1">Market currency</label>
+                <select
+                  value={newCurrency}
+                  onChange={(e) => {
+                    const curr = e.target.value;
+                    setNewCurrency(curr);
+                    const m = markets.find((item) => item.currency === curr);
+                    if (m) {
+                      setNewPriceMajor(
+                        toMajorString(Math.max(m.minTransactionMinor * 5, m.minTransactionMinor), m.minorUnits),
+                      );
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg bg-canvas border border-hairline text-xs text-ink"
+                >
+                  {(markets.length > 0
+                    ? markets
+                    : [
+                        { countryCode: 'NG', countryName: 'Nigeria', currency: 'NGN', minorUnits: 2, enabled: true, providerAvailability: 'supported' as const },
+                        { countryCode: 'GH', countryName: 'Ghana', currency: 'GHS', minorUnits: 2, enabled: true, providerAvailability: 'limited' as const },
+                        { countryCode: 'KE', countryName: 'Kenya', currency: 'KES', minorUnits: 2, enabled: true, providerAvailability: 'limited' as const },
+                        { countryCode: 'RW', countryName: 'Rwanda', currency: 'RWF', minorUnits: 0, enabled: false, providerAvailability: 'requires_additional_provider' as const },
+                      ]
+                  ).map((m) => {
+                    const unavailable = !m.enabled || m.providerAvailability === 'requires_additional_provider';
+                    return (
+                      <option key={m.currency} value={m.currency} disabled={unavailable}>
+                        {m.countryName} ({m.currency})
+                        {unavailable ? ' — Requires additional provider' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-ink mb-1">
+                  One-time unlock price ({newCurrency})
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  step={newCurrency === 'RWF' ? '1' : '0.01'}
+                  value={newPriceMajor}
+                  onChange={(e) => setNewPriceMajor(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg bg-canvas border border-hairline text-xs font-mono text-ink"
+                />
+                <p className="mt-1 text-[11px] text-muted">
+                  Buying the book unlocks all chapters automatically.
+                </p>
+              </div>
+            </div>
+          )}
 
           <div className="flex items-center justify-end gap-2 pt-1">
             <button
@@ -471,12 +594,16 @@ export function WriterBooksPage() {
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{(book.wordCount + totalChapterWords).toLocaleString()} words</span>
-                    {book.bookState && (
-                      <>
-                        <span aria-hidden="true">·</span>
-                        <span className="capitalize">{book.bookState}</span>
-                      </>
-                    )}
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        book.accessTier === 'paid'
+                          ? 'font-mono font-semibold text-apricot-ink'
+                          : 'text-muted'
+                      }
+                    >
+                      {book.accessTier === 'paid' ? book.priceLabel || 'Paid' : 'Free'}
+                    </span>
                   </div>
                 </button>
               );
@@ -568,25 +695,121 @@ export function WriterBooksPage() {
                   </div>
 
                   <div>
-                    <label className="block text-[11px] text-muted mb-1">Access setting</label>
+                    <label className="block text-[11px] text-muted mb-1">Access &amp; pricing</label>
                     <select
                       aria-label="Book access setting"
                       disabled={busyId === activeEntry.book.id}
                       value={activeEntry.book.accessTier}
-                      onChange={(e) =>
-                        handleQuickPatch(
-                          activeEntry.book.id,
-                          { accessTier: e.target.value === 'paid' ? 'paid' : 'free' },
-                          'Book access setting updated',
-                        )
-                      }
+                      onChange={(e) => {
+                        const nextTier = e.target.value === 'paid' ? 'paid' : 'free';
+                        if (nextTier === 'free') {
+                          handleQuickPatch(
+                            activeEntry.book.id,
+                            { accessTier: 'free' },
+                            'Book set to free access',
+                          );
+                        } else {
+                          const market = markets.find((m) => m.currency === bookCurrencyInput);
+                          const minorUnits = market?.minorUnits ?? (bookCurrencyInput === 'RWF' ? 0 : 2);
+                          const priceMinor =
+                            activeEntry.book.priceMinor ??
+                            (toMinorUnits(bookPriceMajorInput, minorUnits) ||
+                              market?.minTransactionMinor ||
+                              10000);
+                          handleQuickPatch(
+                            activeEntry.book.id,
+                            {
+                              accessTier: 'paid',
+                              currency: bookCurrencyInput,
+                              priceMinor,
+                            },
+                            'Book set to paid edition',
+                          );
+                        }
+                      }}
                       className="w-full px-3 py-2 rounded-md bg-canvas border border-hairline text-ink"
                     >
-                      <option value="free">Free</option>
-                      <option value="paid">Paid tier (readiness)</option>
+                      <option value="free">Free to read</option>
+                      <option value="paid">
+                        Paid edition
+                        {activeEntry.book.priceLabel ? ` (${activeEntry.book.priceLabel})` : ''}
+                      </option>
                     </select>
                   </div>
                 </div>
+
+                {activeEntry.book.accessTier === 'paid' && (
+                  <div className="pt-3 border-t border-hairline flex flex-col sm:flex-row sm:items-end justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-end gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-muted mb-1">Currency</label>
+                        <select
+                          value={bookCurrencyInput}
+                          onChange={(e) => setBookCurrencyInput(e.target.value)}
+                          className="px-2.5 py-1.5 rounded-md bg-canvas border border-hairline text-ink"
+                        >
+                          {(markets.length > 0
+                            ? markets
+                            : [
+                                { currency: 'NGN', countryName: 'Nigeria', enabled: true, providerAvailability: 'supported' as const },
+                                { currency: 'GHS', countryName: 'Ghana', enabled: true, providerAvailability: 'limited' as const },
+                                { currency: 'KES', countryName: 'Kenya', enabled: true, providerAvailability: 'limited' as const },
+                                { currency: 'RWF', countryName: 'Rwanda', enabled: false, providerAvailability: 'requires_additional_provider' as const },
+                              ]
+                          ).map((m) => {
+                            const unavailable = !m.enabled || m.providerAvailability === 'requires_additional_provider';
+                            return (
+                              <option key={m.currency} value={m.currency} disabled={unavailable}>
+                                {m.currency}{unavailable ? ' (Unavailable)' : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-muted mb-1">
+                          Book unlock price ({bookCurrencyInput})
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          step={bookCurrencyInput === 'RWF' ? '1' : '0.01'}
+                          value={bookPriceMajorInput}
+                          onChange={(e) => setBookPriceMajorInput(e.target.value)}
+                          className="w-36 px-2.5 py-1.5 rounded-md bg-canvas border border-hairline font-mono text-ink"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyId === activeEntry.book.id}
+                        onClick={() => {
+                          const market = markets.find((m) => m.currency === bookCurrencyInput);
+                          const minorUnits = market?.minorUnits ?? (bookCurrencyInput === 'RWF' ? 0 : 2);
+                          const priceMinor = toMinorUnits(bookPriceMajorInput, minorUnits);
+                          if (priceMinor <= 0) {
+                            showToast('Enter a valid price.');
+                            return;
+                          }
+                          handleQuickPatch(
+                            activeEntry.book.id,
+                            {
+                              accessTier: 'paid',
+                              currency: bookCurrencyInput,
+                              priceMinor,
+                            },
+                            `Book price updated to ${formatMoneyMinor(priceMinor, bookCurrencyInput, minorUnits)}`,
+                          );
+                        }}
+                        className="px-3 py-1.5 rounded-md bg-cta text-cta-fg font-semibold hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        Save price
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-muted">
+                      Purchasing this book grants permanent access to all chapters.
+                    </p>
+                  </div>
+                )}
               </div>
 
               {/* Chapters List & Reordering */}
@@ -606,6 +829,12 @@ export function WriterBooksPage() {
                     onClick={() => {
                       setChapterTitle(`Chapter ${activeEntry.chapters.length + 1}: `);
                       setChapterAccessTier(activeEntry.book.accessTier);
+                      const inheritedCurrency = activeEntry.book.currency ?? 'NGN';
+                      setChapterCurrency(inheritedCurrency);
+                      const m = markets.find((item) => item.currency === inheritedCurrency);
+                      if (m) {
+                        setChapterPriceMajor(toMajorString(m.minTransactionMinor * 2, m.minorUnits));
+                      }
                       setShowAddChapter((v) => !v);
                     }}
                     className="px-3.5 py-2 rounded-lg border border-border-strong text-xs font-semibold text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer"
@@ -645,10 +874,56 @@ export function WriterBooksPage() {
                           className="w-full px-3 py-2 rounded-lg bg-canvas border border-hairline text-xs text-ink"
                         >
                           <option value="free">Free</option>
-                          <option value="paid">Paid tier</option>
+                          <option value="paid">Paid chapter</option>
                         </select>
                       </div>
                     </div>
+
+                    {chapterAccessTier === 'paid' && (
+                      <div className="p-3 rounded-lg bg-elevated border border-hairline grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <label className="block text-[11px] font-medium text-ink mb-1">
+                            Currency
+                          </label>
+                          <select
+                            value={chapterCurrency}
+                            onChange={(e) => setChapterCurrency(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-md bg-canvas border border-hairline text-ink"
+                          >
+                            {(markets.length > 0
+                              ? markets
+                              : [
+                                  { currency: 'NGN', countryName: 'Nigeria', enabled: true, providerAvailability: 'supported' as const },
+                                  { currency: 'GHS', countryName: 'Ghana', enabled: true, providerAvailability: 'limited' as const },
+                                  { currency: 'KES', countryName: 'Kenya', enabled: true, providerAvailability: 'limited' as const },
+                                  { currency: 'RWF', countryName: 'Rwanda', enabled: false, providerAvailability: 'requires_additional_provider' as const },
+                                ]
+                            ).map((m) => {
+                              const unavailable = !m.enabled || m.providerAvailability === 'requires_additional_provider';
+                              return (
+                                <option key={m.currency} value={m.currency} disabled={unavailable}>
+                                  {m.countryName} ({m.currency})
+                                  {unavailable ? ' — Requires additional provider' : ''}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-medium text-ink mb-1">
+                            Chapter price ({chapterCurrency})
+                          </label>
+                          <input
+                            type="number"
+                            min={1}
+                            step={chapterCurrency === 'RWF' ? '1' : '0.01'}
+                            value={chapterPriceMajor}
+                            onChange={(e) => setChapterPriceMajor(e.target.value)}
+                            className="w-full px-2.5 py-1.5 rounded-md bg-canvas border border-hairline font-mono text-ink"
+                          />
+                        </div>
+                      </div>
+                    )}
                     <div className="flex flex-wrap items-center justify-end gap-2">
                       <button
                         type="button"
@@ -734,6 +1009,18 @@ export function WriterBooksPage() {
                                 <span aria-hidden="true">·</span>
                                 <span>{chapter.viewsCount.toLocaleString()} views</span>
                                 <span aria-hidden="true">·</span>
+                                <span
+                                  className={
+                                    chapter.accessTier === 'paid'
+                                      ? 'font-mono font-semibold text-apricot-ink'
+                                      : ''
+                                  }
+                                >
+                                  {chapter.accessTier === 'paid'
+                                    ? chapter.priceLabel || 'Paid'
+                                    : 'Free'}
+                                </span>
+                                <span aria-hidden="true">·</span>
                                 <span>Updated {chapter.updatedAt}</span>
                               </div>
                             </div>
@@ -763,17 +1050,34 @@ export function WriterBooksPage() {
                               aria-label={`Access for ${chapter.title}`}
                               disabled={isBusy}
                               value={chapter.accessTier}
-                              onChange={(e) =>
-                                handleQuickPatch(
-                                  chapter.id,
-                                  { accessTier: e.target.value === 'paid' ? 'paid' : 'free' },
-                                  `Chapter access set to ${e.target.value}`,
-                                )
-                              }
+                              onChange={(e) => {
+                                const nextTier = e.target.value === 'paid' ? 'paid' : 'free';
+                                if (nextTier === 'free') {
+                                  handleQuickPatch(
+                                    chapter.id,
+                                    { accessTier: 'free' },
+                                    'Chapter set to free',
+                                  );
+                                } else {
+                                  const curr = chapter.currency ?? activeEntry.book.currency ?? 'NGN';
+                                  const m = markets.find((item) => item.currency === curr);
+                                  handleQuickPatch(
+                                    chapter.id,
+                                    {
+                                      accessTier: 'paid',
+                                      currency: curr,
+                                      priceMinor: chapter.priceMinor ?? m?.minTransactionMinor ?? 10000,
+                                    },
+                                    'Chapter set to paid — adjust price in editor anytime',
+                                  );
+                                }
+                              }}
                               className="px-2.5 py-1.5 rounded-md bg-canvas border border-hairline text-xs text-ink"
                             >
                               <option value="free">Free</option>
-                              <option value="paid">Paid</option>
+                              <option value="paid">
+                                Paid{chapter.priceLabel ? ` (${chapter.priceLabel})` : ''}
+                              </option>
                             </select>
 
                             <button

@@ -1,13 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Bell,
+  BookMarked,
   BookOpen,
   CheckCheck,
+  Coins,
+  HandCoins,
   Heart,
+  Layers,
   MessageCircle,
   MessageSquare,
+  RotateCcw,
   Settings,
+  Sparkles,
+  Star,
+  ThumbsUp,
   UserPlus,
+  Wallet,
 } from 'lucide-react';
 import { AppShell } from '../components/AppShell';
 import { Avatar } from '../components/Avatar';
@@ -15,7 +24,16 @@ import { usePlatform } from '../context/PlatformContext';
 import { apiRequest } from '../lib/api';
 import { NotificationItem, NotificationType } from '../types/domain';
 
-type NotifFilter = 'all' | 'unread' | 'discussions' | 'community' | 'follows';
+type NotifFilter =
+  | 'all'
+  | 'unread'
+  | 'reviews'
+  | 'discovery'
+  | 'book_vault'
+  | 'earnings'
+  | 'discussions'
+  | 'community'
+  | 'follows';
 
 const TYPE_ICON: Record<NotificationType, React.ComponentType<{ className?: string }>> = {
   chapter: BookOpen,
@@ -27,7 +45,16 @@ const TYPE_ICON: Record<NotificationType, React.ComponentType<{ className?: stri
   community_reaction: Heart,
   follow: UserPlus,
   like: Heart,
-  book_vault: BookOpen,
+  book_vault: HandCoins,
+  purchase: Coins,
+  payout: Wallet,
+  refund: RotateCcw,
+  review: Star,
+  review_helpful: ThumbsUp,
+  list_follow: BookMarked,
+  genre_release: Sparkles,
+  collection_update: Layers,
+  recommendation: Sparkles,
 };
 
 export function NotificationsPage() {
@@ -80,6 +107,24 @@ export function NotificationsPage() {
 
   const filtered = useMemo(() => {
     if (filter === 'unread') return notifications.filter((n) => !n.read);
+    if (filter === 'reviews') {
+      return notifications.filter((n) => n.type === 'review' || n.type === 'review_helpful');
+    }
+    if (filter === 'discovery') {
+      return notifications.filter(
+        (n) =>
+          n.type === 'genre_release' ||
+          n.type === 'collection_update' ||
+          n.type === 'list_follow' ||
+          n.type === 'recommendation',
+      );
+    }
+    if (filter === 'book_vault') return notifications.filter((n) => n.type === 'book_vault');
+    if (filter === 'earnings') {
+      return notifications.filter(
+        (n) => n.type === 'purchase' || n.type === 'payout' || n.type === 'refund',
+      );
+    }
     if (filter === 'discussions') {
       return notifications.filter((n) => n.type === 'comment' || n.type === 'reply');
     }
@@ -123,7 +168,21 @@ export function NotificationsPage() {
       }).catch(() => {});
     }
 
-    if (item.communityPostId) {
+    if (item.collectionSlug) {
+      navigate('collection', item.collectionSlug);
+    } else if (item.readingListId) {
+      navigate('list', item.readingListId);
+    } else if (item.type === 'book_vault' || item.vaultCampaignSlug || item.vaultCampaignId) {
+      if (item.vaultCampaignSlug) {
+        navigate('vault', item.vaultCampaignSlug);
+      } else {
+        navigate('writer-vault');
+      }
+    } else if (item.type === 'purchase' || item.type === 'payout') {
+      navigate('writer-earnings');
+    } else if (item.type === 'refund') {
+      navigate('library');
+    } else if (item.communityPostId) {
       navigate('community', item.communityPostId);
     } else if (item.publicationSlug) {
       openPublication(item.publicationSlug);
@@ -196,6 +255,10 @@ export function NotificationsPage() {
             [
               { id: 'all', label: 'All' },
               { id: 'unread', label: `Unread (${unreadCount})` },
+              { id: 'reviews', label: 'Reviews' },
+              { id: 'discovery', label: 'Discovery & Lists' },
+              { id: 'book_vault', label: 'Book Vault' },
+              { id: 'earnings', label: 'Sales & Orders' },
               { id: 'discussions', label: 'Discussions' },
               { id: 'community', label: 'Community' },
               { id: 'follows', label: 'Follows' },

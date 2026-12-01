@@ -12,6 +12,7 @@ import {
   notificationPreferences,
   notifications,
   publications,
+  readingListFollows,
   readingListItems,
   readingLists,
   shareEvents,
@@ -26,7 +27,7 @@ import {
   sanitizeSafeUrl,
   VALID_THEMES,
 } from './shared.ts';
-import {
+import type {
   CommunityPost,
   CommunityPostCategory,
   CommunityPostComment,
@@ -62,6 +63,12 @@ const DEFAULT_NOTIFICATION_PREFS: NotificationPreferences = {
   notifyCommunityReplies: true,
   notifyFollowedPublications: true,
   notifyBookVaultUpdates: true,
+  notifyReviews: true,
+  notifyReviewHelpful: true,
+  notifyListFollows: true,
+  notifyGenreReleases: false,
+  notifyCollectionUpdates: true,
+  notifyRecommendations: false,
 };
 
 const VALID_SHARE_TARGETS = new Set([
@@ -69,6 +76,8 @@ const VALID_SHARE_TARGETS = new Set([
   'profile',
   'community_post',
   'reading_list',
+  'vault_campaign',
+  'collection',
 ]);
 
 // ============================================================================
@@ -95,6 +104,12 @@ export async function getNotificationPreferencesRecord(
       notifyCommunityReplies: r.notifyCommunityReplies,
       notifyFollowedPublications: r.notifyFollowedPublications,
       notifyBookVaultUpdates: r.notifyBookVaultUpdates,
+      notifyReviews: r.notifyReviews,
+      notifyReviewHelpful: r.notifyReviewHelpful,
+      notifyListFollows: r.notifyListFollows,
+      notifyGenreReleases: r.notifyGenreReleases,
+      notifyCollectionUpdates: r.notifyCollectionUpdates,
+      notifyRecommendations: r.notifyRecommendations,
     };
   } catch (error) {
     console.error('Database error in getNotificationPreferencesRecord:', error);
@@ -139,6 +154,28 @@ export async function updateNotificationPreferencesRecord(
         typeof patch.notifyBookVaultUpdates === 'boolean'
           ? patch.notifyBookVaultUpdates
           : current.notifyBookVaultUpdates,
+      notifyReviews:
+        typeof patch.notifyReviews === 'boolean' ? patch.notifyReviews : current.notifyReviews,
+      notifyReviewHelpful:
+        typeof patch.notifyReviewHelpful === 'boolean'
+          ? patch.notifyReviewHelpful
+          : current.notifyReviewHelpful,
+      notifyListFollows:
+        typeof patch.notifyListFollows === 'boolean'
+          ? patch.notifyListFollows
+          : current.notifyListFollows,
+      notifyGenreReleases:
+        typeof patch.notifyGenreReleases === 'boolean'
+          ? patch.notifyGenreReleases
+          : current.notifyGenreReleases,
+      notifyCollectionUpdates:
+        typeof patch.notifyCollectionUpdates === 'boolean'
+          ? patch.notifyCollectionUpdates
+          : current.notifyCollectionUpdates,
+      notifyRecommendations:
+        typeof patch.notifyRecommendations === 'boolean'
+          ? patch.notifyRecommendations
+          : current.notifyRecommendations,
     };
 
     await db
@@ -186,6 +223,18 @@ function isNotificationAllowed(
       return prefs.notifyFollowedPublications;
     case 'book_vault':
       return prefs.notifyBookVaultUpdates;
+    case 'review':
+      return prefs.notifyReviews;
+    case 'review_helpful':
+      return prefs.notifyReviewHelpful;
+    case 'list_follow':
+      return prefs.notifyListFollows;
+    case 'genre_release':
+      return prefs.notifyGenreReleases;
+    case 'collection_update':
+      return prefs.notifyCollectionUpdates;
+    case 'recommendation':
+      return prefs.notifyRecommendations;
     default:
       return true;
   }
@@ -198,10 +247,15 @@ export async function createNotificationIfAllowed(params: {
   message: string;
   publicationId?: string | null;
   communityPostId?: string | null;
+  vaultCampaignId?: string | null;
+  readingListId?: string | null;
+  collectionId?: string | null;
+  reviewId?: string | null;
   commentId?: string | null;
   dedupeKey?: string;
+  allowSelf?: boolean;
 }): Promise<void> {
-  if (params.recipientUid === params.actorUid) return;
+  if (!params.allowSelf && params.recipientUid === params.actorUid) return;
 
   const prefs = await getNotificationPreferencesRecord(params.recipientUid);
   if (!isNotificationAllowed(prefs, params.type)) return;
@@ -238,6 +292,10 @@ export async function createNotificationIfAllowed(params: {
     type: params.type,
     publicationId: params.publicationId ?? null,
     communityPostId: params.communityPostId ?? null,
+    vaultCampaignId: params.vaultCampaignId ?? null,
+    readingListId: params.readingListId ?? null,
+    collectionId: params.collectionId ?? null,
+    reviewId: params.reviewId ?? null,
     commentId: params.commentId ?? null,
     dedupeKey: params.dedupeKey ?? null,
     message: params.message,
@@ -1466,18 +1524,34 @@ export async function getReadingListDetailRecord(
       .limit(1);
     if (rows.length === 0) return null;
     const list = rows[0];
-    if (!list.isPublic && list.ownerUid !== viewerUid) {
+    if ((!list.isPublic || list.isHiddenByAdmin) && list.ownerUid !== viewerUid) {
       throw new AppError(403, 'This reading list is private.');
     }
 
-    const [ownerRows, itemRows, counts] = await Promise.all([
+    const [ownerRows, itemRows, counts, followCountRow, viewerFollowRow] = await Promise.all([
       db.select().from(users).where(eq(users.uid, list.ownerUid)).limit(1),
       db
         .select()
         .from(readingListItems)
         .where(eq(readingListItems.listId, listId))
-        .orderBy(desc(readingListItems.addedAt)),
+        .orderBy(asc(readingListItems.position), desc(readingListItems.addedAt)),
       getFollowCounts([list.ownerUid]),
+      db
+        .select({ count: sql<number>`count(*)::int` })
+        .from(readingListFollows)
+        .where(eq(readingListFollows.listId, listId)),
+      viewerUid
+        ? db
+            .select({ listId: readingListFollows.listId })
+            .from(readingListFollows)
+            .where(
+              and(
+                eq(readingListFollows.listId, listId),
+                eq(readingListFollows.userUid, viewerUid),
+              ),
+            )
+            .limit(1)
+        : Promise.resolve([]),
     ]);
 
     const pubIds = itemRows.map((i) => i.publicationId);
@@ -1527,6 +1601,8 @@ export async function getReadingListDetailRecord(
         commentsCount: 0,
         bookmarksCount: 0,
         viewsCount: r.viewsCount,
+        language: r.language,
+        isEditorPick: r.isEditorPick,
       });
     }
 
@@ -1543,9 +1619,13 @@ export async function getReadingListDetailRecord(
       id: list.id,
       title: list.title,
       description: list.description,
+      coverImage: list.coverImage,
       ownerId: list.ownerUid,
       owner,
       isPublic: list.isPublic,
+      isHiddenByAdmin: list.isHiddenByAdmin,
+      followersCount: followCountRow[0]?.count ?? 0,
+      isFollowing: viewerFollowRow.length > 0,
       publicationIds: pubIds,
       publications: pubIds.map((id) => pubMap.get(id)).filter((p): p is Publication => Boolean(p)),
       updatedAt: formatDateLabel(list.updatedAt),

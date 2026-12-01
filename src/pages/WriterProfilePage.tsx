@@ -13,6 +13,7 @@ import {
   Plus,
   Settings,
   Share2,
+  Star,
   Trash2,
   User as UserIcon,
   Users,
@@ -31,6 +32,7 @@ import {
   ExternalLink as ProfileLink,
   GENRE_LIST,
   Publication,
+  ReaderPublicExtras,
   ReadingList,
   UserProfile,
 } from '../types/domain';
@@ -39,7 +41,15 @@ interface WriterProfilePageProps {
   handle?: string;
 }
 
-type ProfileTab = 'all' | 'books' | 'essays' | 'poetry' | 'community' | 'lists' | 'dashboard';
+type ProfileTab =
+  | 'all'
+  | 'books'
+  | 'essays'
+  | 'poetry'
+  | 'community'
+  | 'lists'
+  | 'reviews'
+  | 'dashboard';
 type FollowModalKind = 'followers' | 'following';
 
 const BANNER_STYLES: Record<CoverTheme, string> = {
@@ -78,6 +88,7 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
   const [writerWorks, setWriterWorks] = useState<Publication[]>([]);
   const [publicReadingLists, setPublicReadingLists] = useState<ReadingList[]>([]);
   const [communityPosts, setCommunityPosts] = useState<CommunityPost[]>([]);
+  const [readerExtras, setReaderExtras] = useState<ReaderPublicExtras | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -141,6 +152,12 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
       setPublicReadingLists(lists);
       setCommunityPosts(posts);
 
+      apiRequest<ReaderPublicExtras>(
+        `/api/writers/${encodeURIComponent(data.profile.handle)}/reader-activity`,
+      )
+        .then((extras) => setReaderExtras(extras))
+        .catch(() => setReaderExtras(null));
+
       const publishedTop = works.filter((p) => p.status === 'published' && p.format !== 'chapter');
       if (publishedTop.length > 0) {
         setActiveTab('all');
@@ -157,6 +174,7 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
       setWriterWorks([]);
       setPublicReadingLists([]);
       setCommunityPosts([]);
+      setReaderExtras(null);
     } finally {
       setLoading(false);
     }
@@ -468,6 +486,11 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
       : []),
     { id: 'community', label: 'Community', count: communityPosts.length },
     { id: 'lists', label: 'Reading Lists', count: publicReadingLists.length },
+    {
+      id: 'reviews',
+      label: 'Reviews',
+      count: readerExtras ? readerExtras.publicReviews.length : undefined,
+    },
     ...(isOwnProfile ? [{ id: 'dashboard' as const, label: 'Author Dashboard' }] : []),
   ];
 
@@ -1290,6 +1313,91 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
                 ))}
               </div>
             )}
+
+            {/* Optional Recent Reading Activity (strictly honors showReadingActivity privacy) */}
+            {readerExtras &&
+              !readerExtras.readingActivityHiddenByPrivacy &&
+              readerExtras.publicReadingActivity.length > 0 && (
+                <div className="mt-8 pt-6 border-t border-hairline space-y-4">
+                  <div>
+                    <h3 className="text-sm font-semibold text-ink">Recent Reading Activity</h3>
+                    <p className="text-xs text-muted">
+                      Publicly shared reading highlights from {writer.displayName}.
+                    </p>
+                  </div>
+                  <div className="divide-y divide-hairline border-y border-hairline">
+                    {readerExtras.publicReadingActivity.map((item) => (
+                      <button
+                        key={item.publication.id}
+                        type="button"
+                        onClick={() => openPublication(item.publication.slug)}
+                        className="w-full py-3 flex items-center justify-between gap-4 text-left hover:bg-subtle/40 px-2 -mx-2 rounded-md cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-serif text-base font-medium text-ink truncate">
+                            {item.publication.title}
+                          </div>
+                          <div className="text-xs text-muted">
+                            {item.publication.author?.displayName ?? 'Writer'} · Last read{' '}
+                            {item.lastReadAt}
+                          </div>
+                        </div>
+                        <span className="font-mono text-xs text-secondary tabular-nums shrink-0">
+                          {item.percent >= 100 ? 'Finished' : `${item.percent}%`}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+          </div>
+        )}
+
+        {/* Public Reader Reviews Tab */}
+        {activeTab === 'reviews' && (
+          <div className="py-4">
+            {readerExtras?.reviewsHiddenByPrivacy && !isOwnProfile ? (
+              <div className="py-12 text-center space-y-2">
+                <Star className="w-5 h-5 text-muted mx-auto" />
+                <p className="text-sm font-medium text-ink">Public reviews are hidden</p>
+                <p className="text-xs text-secondary">
+                  {writer.displayName} has chosen to keep their reviews private on their profile.
+                </p>
+              </div>
+            ) : !readerExtras || readerExtras.publicReviews.length === 0 ? (
+              <p className="py-12 text-center text-sm text-secondary">
+                {isOwnProfile
+                  ? 'You have not published any reader reviews yet.'
+                  : `${writer.displayName} has not published any public reviews yet.`}
+              </p>
+            ) : (
+              <div className="divide-y divide-hairline border-y border-hairline">
+                {readerExtras.publicReviews.map((rev) => (
+                  <article key={rev.id} className="py-4 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => rev.publicationSlug && openPublication(rev.publicationSlug)}
+                        className="font-serif text-base font-semibold text-ink hover:text-secondary cursor-pointer"
+                      >
+                        {rev.publicationTitle ?? 'Publication'}
+                      </button>
+                      <div className="inline-flex items-center gap-1.5 text-ink tabular-nums">
+                        <Star className="w-3.5 h-3.5 text-apricot-ink" fill="currentColor" />
+                        <span className="font-mono font-semibold">{rev.rating}/5</span>
+                        <span className="text-muted">· {rev.createdAt}</span>
+                      </div>
+                    </div>
+                    {rev.title && (
+                      <div className="text-sm font-semibold text-ink">{rev.title}</div>
+                    )}
+                    {rev.body && (
+                      <p className="text-sm text-body/90 leading-relaxed">{rev.body}</p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -1394,6 +1502,74 @@ export function WriterProfilePage({ handle }: WriterProfilePageProps) {
           </section>
         )}
       </div>
+
+      {/* Social Discovery: Similar Readers */}
+      {readerExtras && readerExtras.similarReaders.length > 0 && (
+        <section
+          aria-labelledby="similar-readers-heading"
+          className="mt-10 pt-8 border-t border-hairline space-y-4"
+        >
+          <div>
+            <h2 id="similar-readers-heading" className="text-base font-semibold text-ink">
+              Readers with Similar Interests
+            </h2>
+            <p className="text-xs text-muted mt-0.5">
+              Connect with readers exploring overlapping genres, reading lists, and reviews.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {readerExtras.similarReaders.map((item) => {
+              const viewerFollows = followingIds.includes(item.reader.id);
+              const isSelf = currentUser?.id === item.reader.id;
+              return (
+                <div
+                  key={item.reader.id}
+                  className="p-4 rounded-lg bg-card border border-hairline flex flex-col justify-between gap-3"
+                >
+                  <div>
+                    <button
+                      type="button"
+                      onClick={() => openWriter(item.reader.handle)}
+                      className="flex items-center gap-2.5 text-left group cursor-pointer"
+                    >
+                      <Avatar user={item.reader} size="sm" />
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-ink group-hover:text-secondary truncate">
+                          {item.reader.displayName}
+                        </div>
+                        <div className="text-xs text-muted truncate">@{item.reader.handle}</div>
+                      </div>
+                    </button>
+                    {item.sharedInterests.length > 0 && (
+                      <p className="mt-2 text-xs text-secondary line-clamp-1">
+                        Shared: {item.sharedInterests.join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  <div className="pt-2 border-t border-hairline flex items-center justify-between gap-2 text-xs">
+                    <span className="text-muted tabular-nums">
+                      {item.publicListsCount} lists · {item.reviewsCount} reviews
+                    </span>
+                    {!isSelf && (
+                      <button
+                        type="button"
+                        onClick={() => toggleFollow(item.reader.id)}
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium cursor-pointer ${
+                          viewerFollows
+                            ? 'bg-highlight text-ink border border-hairline'
+                            : 'border border-border-strong text-ink hover:bg-subtle'
+                        }`}
+                      >
+                        {viewerFollows ? 'Following' : 'Follow'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
     </AppShell>
   );
 }

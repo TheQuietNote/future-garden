@@ -3,8 +3,10 @@ import {
   ArrowUpRight,
   BarChart3,
   BookOpen,
+  Coins,
   FileEdit,
   FileText,
+  HandCoins,
   Heart,
   Library,
   MessageCircle,
@@ -94,6 +96,22 @@ export function WriterOverviewPage() {
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
+            onClick={() => navigate('writer-vault')}
+            className="px-3.5 py-2 rounded-lg border border-hairline bg-card text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <HandCoins className="w-3.5 h-3.5" />
+            <span>Book Vault</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('writer-earnings')}
+            className="px-3.5 py-2 rounded-lg border border-hairline bg-card text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <Coins className="w-3.5 h-3.5" />
+            <span>Earnings &amp; Payouts</span>
+          </button>
+          <button
+            type="button"
             onClick={() => navigate('writer-books')}
             className="px-3.5 py-2 rounded-lg border border-hairline bg-card text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
@@ -160,7 +178,8 @@ export function WriterOverviewPage() {
                   {summary.publishedCount}
                 </div>
                 <div className="mt-1 text-[11px] text-secondary tabular-nums">
-                  {summary.booksCount} {summary.booksCount === 1 ? 'book / series' : 'books & series'}
+                  {summary.booksCount} {summary.booksCount === 1 ? 'book' : 'books'}
+                  {summary.paidCount > 0 ? ` · ${summary.paidCount} paid` : ''}
                 </div>
               </button>
 
@@ -397,6 +416,9 @@ export function WriterOverviewPage() {
                             {item.kind === 'comment' && <MessageCircle className="w-3 h-3 shrink-0" />}
                             {item.kind === 'like' && <Heart className="w-3 h-3 shrink-0" />}
                             {item.kind === 'follow' && <UserPlus className="w-3 h-3 shrink-0" />}
+                            {item.kind === 'purchase' && (
+                              <Coins className="w-3 h-3 shrink-0 text-deep-teal dark:text-fresh-mint" />
+                            )}
                             <span className="font-semibold text-ink truncate">
                               {item.actor?.displayName ?? 'Reader'}
                             </span>
@@ -450,6 +472,18 @@ export function WriterOverviewPage() {
                       detail: 'Views, likes, bookmarks & engagement',
                       icon: BarChart3,
                       section: 'writer-analytics' as const,
+                    },
+                    {
+                      label: 'Earnings & Payouts',
+                      detail: 'NGN, GHS, KES & RWF sales ledger and withdrawals',
+                      icon: Coins,
+                      section: 'writer-earnings' as const,
+                    },
+                    {
+                      label: 'Book Vault Campaigns',
+                      detail: 'Raise funding for editing, covers, printing & books',
+                      icon: HandCoins,
+                      section: 'writer-vault' as const,
                     },
                   ].map((item) => {
                     const Icon = item.icon;

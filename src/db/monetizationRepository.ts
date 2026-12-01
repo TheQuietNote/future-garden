@@ -5,7 +5,9 @@ import {
   commissionSettings,
   contentEntitlements,
   countryPaymentConfigs,
+  countryProviderAvailability,
   financialAuditLogs,
+  notifications,
   paymentProviders,
   paymentTransactions,
   paymentWebhookEvents,
@@ -20,22 +22,24 @@ import {
   writerPayoutProfiles,
 } from './schema.ts';
 import { AppError, formatDateLabel } from './shared.ts';
-import { getPaymentProvider } from '../server/payments/flutterwaveProvider.ts';
+import { getPaymentProvider, listRegisteredProviderCodes } from '../server/payments/paystackProvider.ts';
 import {
   calculateFinancialBreakdown,
   encryptPayoutDestination,
 } from '../server/payments/provider.ts';
-import {
+import { formatMoneyMinor } from '../types/domain.ts';
+import type {
   AdminTransactionItem,
   CommissionSettingItem,
   CountryPaymentConfigItem,
+  CountryProviderAvailabilityItem,
   FinancialAuditLogItem,
-  formatMoneyMinor,
   PaymentEnvironment,
   PaymentProviderConfigItem,
   PaymentTransactionStatus,
   PayoutRequestItem,
   PayoutRequestStatus,
+  ProviderAvailabilityTier,
   PurchaseStatus,
   ReaderPurchaseItem,
   RefundReversalItem,
@@ -57,19 +61,30 @@ export const DEFAULT_MARKETS: (typeof countryPaymentConfigs.$inferInsert)[] = [
     currency: 'NGN',
     currencySymbol: '₦',
     minorUnits: 2,
-    providerCode: 'flutterwave',
+    providerCode: 'paystack',
+    providerAvailability: 'supported',
+    availabilityReason:
+      'Generally available on Paystack Nigeria with local NUBAN settlement, Cards, Bank Transfer, USSD, and Bank. Starter Business accounts carry an ₦8,000,000 lifetime cap and restricted automated Transfers.',
     enabled: true,
-    paymentMethods: ['card', 'bank_transfer', 'ussd', 'account'],
+    paymentMethods: ['card', 'bank_transfer', 'ussd', 'bank'],
     payoutMethods: ['bank_transfer'],
-    minTransactionMinor: 10000, // ₦100
-    maxTransactionMinor: 50000000, // ₦500,000
-    minPayoutMinor: 500000, // ₦5,000
+    minTransactionMinor: 10000, // ₦100.00 (kobo)
+    maxTransactionMinor: 50000000, // ₦500,000.00
+    minPayoutMinor: 500000, // ₦5,000.00
     settlementSchedule: '7-day clearing hold · manual admin payout review',
-    estimatedProcessingFeeBps: 140, // 1.4%
+    estimatedProcessingFeeBps: 150, // 1.5% Paystack Nigeria local rate
     processingFeeFixedMinor: 0,
     taxRateBps: 0,
     payoutsEnabled: true,
-    notes: 'Nigeria local cards, bank transfer, and USSD via Flutterwave.',
+    walletFundingEnabled: true,
+    tokenPurchasesEnabled: true,
+    walletMaxBalanceMinor: 50000000,
+    walletTopupPresetsMinor: [100000, 250000, 500000, 1000000],
+    tokenUnitPriceMinor: 5000,
+    customTokenPurchaseEnabled: true,
+    minTokenPurchase: 5,
+    maxTokenPurchase: 5000,
+    notes: 'Nigeria local Cards, Bank Transfer, USSD, and Bank via Paystack.',
   },
   {
     countryCode: 'GH',
@@ -77,19 +92,30 @@ export const DEFAULT_MARKETS: (typeof countryPaymentConfigs.$inferInsert)[] = [
     currency: 'GHS',
     currencySymbol: 'GH₵',
     minorUnits: 2,
-    providerCode: 'flutterwave',
+    providerCode: 'paystack',
+    providerAvailability: 'limited',
+    availabilityReason:
+      'Supported natively by Paystack (Cards + MTN/Telecel/AirtelTigo Mobile Money), but requires a separate Ghana-registered Paystack account and local GHS bank/MoMo settlement. Cannot settle under a Nigeria Paystack account.',
     enabled: true,
-    paymentMethods: ['card', 'mobile_money_ghana'],
+    paymentMethods: ['card', 'mobile_money'],
     payoutMethods: ['bank_transfer', 'mobile_money'],
-    minTransactionMinor: 500, // GH₵5.00
+    minTransactionMinor: 500, // GH₵5.00 (pesewas)
     maxTransactionMinor: 500000, // GH₵5,000.00
     minPayoutMinor: 5000, // GH₵50.00
     settlementSchedule: '7-day clearing hold · manual admin payout review',
-    estimatedProcessingFeeBps: 250, // 2.5%
+    estimatedProcessingFeeBps: 195, // 1.95% Paystack Ghana local rate
     processingFeeFixedMinor: 0,
     taxRateBps: 0,
     payoutsEnabled: true,
-    notes: 'Ghana MTN/Vodafone/AirtelTigo Mobile Money and cards via Flutterwave.',
+    walletFundingEnabled: true,
+    tokenPurchasesEnabled: true,
+    walletMaxBalanceMinor: 500000,
+    walletTopupPresetsMinor: [2000, 5000, 10000, 20000],
+    tokenUnitPriceMinor: 80,
+    customTokenPurchaseEnabled: true,
+    minTokenPurchase: 5,
+    maxTokenPurchase: 5000,
+    notes: 'Ghana Cards and MTN/Telecel/AirtelTigo Mobile Money via Paystack (requires dedicated Ghana Paystack account for live settlement).',
   },
   {
     countryCode: 'KE',
@@ -97,19 +123,30 @@ export const DEFAULT_MARKETS: (typeof countryPaymentConfigs.$inferInsert)[] = [
     currency: 'KES',
     currencySymbol: 'KES',
     minorUnits: 2,
-    providerCode: 'flutterwave',
+    providerCode: 'paystack',
+    providerAvailability: 'limited',
+    availabilityReason:
+      'Supported natively by Paystack (Cards + M-Pesa/Airtel Money), but requires a separate Kenya-registered Paystack account and local KES/M-Pesa settlement. Cannot settle under a Nigeria Paystack account.',
     enabled: true,
-    paymentMethods: ['mpesa', 'card'],
+    paymentMethods: ['card', 'mobile_money'],
     payoutMethods: ['mobile_money', 'bank_transfer'],
-    minTransactionMinor: 5000, // KES 50
-    maxTransactionMinor: 15000000, // KES 150,000
-    minPayoutMinor: 100000, // KES 1,000
+    minTransactionMinor: 5000, // KES 50.00 (cents)
+    maxTransactionMinor: 15000000, // KES 150,000.00
+    minPayoutMinor: 100000, // KES 1,000.00
     settlementSchedule: '7-day clearing hold · manual admin payout review',
-    estimatedProcessingFeeBps: 290, // 2.9%
+    estimatedProcessingFeeBps: 290, // 2.9% Paystack Kenya local rate
     processingFeeFixedMinor: 0,
     taxRateBps: 0,
     payoutsEnabled: true,
-    notes: 'Kenya M-Pesa and card checkout via Flutterwave.',
+    walletFundingEnabled: true,
+    tokenPurchasesEnabled: true,
+    walletMaxBalanceMinor: 15000000,
+    walletTopupPresetsMinor: [20000, 50000, 100000, 250000],
+    tokenUnitPriceMinor: 650,
+    customTokenPurchaseEnabled: true,
+    minTokenPurchase: 5,
+    maxTokenPurchase: 5000,
+    notes: 'Kenya Cards and M-Pesa/Airtel Money via Paystack (requires dedicated Kenya Paystack account for live settlement).',
   },
   {
     countryCode: 'RW',
@@ -117,32 +154,102 @@ export const DEFAULT_MARKETS: (typeof countryPaymentConfigs.$inferInsert)[] = [
     currency: 'RWF',
     currencySymbol: 'RWF',
     minorUnits: 0, // Zero-decimal currency
-    providerCode: 'flutterwave',
-    enabled: true,
-    paymentMethods: ['mobile_money_rwanda', 'card'],
+    providerCode: 'unassigned',
+    providerAvailability: 'requires_additional_provider',
+    availabilityReason:
+      'Paystack Rwanda is currently private beta / waitlist only and is not generally available for self-serve onboarding. RWF paid checkout and wallet funding remain disabled until an additional payment provider supporting Rwanda is integrated and assigned.',
+    enabled: false,
+    paymentMethods: [],
     payoutMethods: ['mobile_money', 'bank_transfer'],
     minTransactionMinor: 500, // RWF 500
     maxTransactionMinor: 1000000, // RWF 1,000,000
     minPayoutMinor: 10000, // RWF 10,000
-    settlementSchedule: '7-day clearing hold · manual admin payout review',
-    estimatedProcessingFeeBps: 300, // 3.0%
+    settlementSchedule: 'Pending additional provider onboarding',
+    estimatedProcessingFeeBps: 300,
     processingFeeFixedMinor: 0,
     taxRateBps: 0,
-    payoutsEnabled: true,
-    notes: 'Rwanda MTN/Airtel Mobile Money and cards via Flutterwave.',
+    payoutsEnabled: false,
+    walletFundingEnabled: false,
+    tokenPurchasesEnabled: false,
+    walletMaxBalanceMinor: 1000000,
+    walletTopupPresetsMinor: [2000, 5000, 10000, 25000],
+    tokenUnitPriceMinor: 60,
+    customTokenPurchaseEnabled: false,
+    minTokenPurchase: 5,
+    maxTokenPurchase: 5000,
+    notes: 'Rwanda (RWF) requires an additional payment provider; Paystack is not generally available in Rwanda.',
+  },
+];
+
+export const DEFAULT_COUNTRY_PROVIDER_MATRIX: (typeof countryProviderAvailability.$inferInsert)[] = [
+  {
+    id: 'cpa-ng-paystack',
+    countryCode: 'NG',
+    providerCode: 'paystack',
+    providerDisplayName: 'Paystack',
+    availabilityStatus: 'supported',
+    acceptsPayments: true,
+    supportsSettlement: true,
+    supportsRefunds: true,
+    supportsAutomatedPayouts: false,
+    supportedMethods: ['card', 'bank_transfer', 'ussd', 'bank'],
+    accountRequirement: 'Nigeria Paystack account (Starter Business capped at ₦8M lifetime; Registered Business required for uncapped volume & Transfers).',
+    notes: 'Primary verified launch market for Paystack.',
+  },
+  {
+    id: 'cpa-gh-paystack',
+    countryCode: 'GH',
+    providerCode: 'paystack',
+    providerDisplayName: 'Paystack',
+    availabilityStatus: 'limited',
+    acceptsPayments: true,
+    supportsSettlement: false,
+    supportsRefunds: true,
+    supportsAutomatedPayouts: false,
+    supportedMethods: ['card', 'mobile_money'],
+    accountRequirement: 'Requires a separate Ghana-registered Paystack account and local GHS bank or Mobile Money settlement account (Starter Business capped at GHS 30,000).',
+    notes: 'Functional in Paystack Test Mode; live GHS settlement cannot be routed through a Nigeria Paystack account.',
+  },
+  {
+    id: 'cpa-ke-paystack',
+    countryCode: 'KE',
+    providerCode: 'paystack',
+    providerDisplayName: 'Paystack',
+    availabilityStatus: 'limited',
+    acceptsPayments: true,
+    supportsSettlement: false,
+    supportsRefunds: true,
+    supportsAutomatedPayouts: false,
+    supportedMethods: ['card', 'mobile_money'],
+    accountRequirement: 'Requires a separate Kenya-registered Paystack account and local KES/M-Pesa settlement account (Starter Business capped at KES 600,000).',
+    notes: 'Functional in Paystack Test Mode; live KES settlement cannot be routed through a Nigeria Paystack account.',
+  },
+  {
+    id: 'cpa-rw-paystack',
+    countryCode: 'RW',
+    providerCode: 'paystack',
+    providerDisplayName: 'Paystack',
+    availabilityStatus: 'requires_additional_provider',
+    acceptsPayments: false,
+    supportsSettlement: false,
+    supportsRefunds: false,
+    supportsAutomatedPayouts: false,
+    supportedMethods: [],
+    accountRequirement: 'Paystack Rwanda is private beta / waitlist only and not generally available.',
+    notes: 'Checkout in RWF is intentionally disabled until a dedicated Rwanda-capable provider is integrated.',
   },
 ];
 
 export async function ensureMonetizationDefaults(): Promise<void> {
   if (defaultsEnsured) return;
 
-  // 1. Payment Provider (Flutterwave — personal temporary account, test mode, live disabled)
+  // 1. Primary Payment Provider (Paystack — personal/Starter temporary account, test mode, live disabled)
   await db
     .insert(paymentProviders)
     .values({
-      id: 'provider-flutterwave',
-      code: 'flutterwave',
-      displayName: 'Flutterwave',
+      id: 'provider-paystack',
+      code: 'paystack',
+      displayName: 'Paystack',
       accountType: 'personal_temporary',
       environment: 'test',
       livePaymentsEnabled: false,
@@ -151,9 +258,11 @@ export async function ensureMonetizationDefaults(): Promise<void> {
       supportsAutomatedPayouts: false,
       enabled: true,
       configJson: {
-        supportedCountries: ['NG', 'GH', 'KE', 'RW'],
+        supportedCountries: ['NG'],
+        limitedCountries: ['GH', 'KE'],
+        unsupportedCountries: ['RW'],
         notes:
-          'Temporary personal account configuration. Keep test mode active until business registration, settlement terms, and Flutterwave merchant compliance are verified.',
+          'Temporary personal / Starter Business Paystack configuration. Keep Test Mode active until business registration, settlement terms, and Paystack merchant compliance are verified. Automated Transfers and marketplace splits remain disabled on temporary accounts.',
       },
     })
     .onConflictDoNothing({ target: paymentProviders.code });
@@ -166,7 +275,15 @@ export async function ensureMonetizationDefaults(): Promise<void> {
       .onConflictDoNothing({ target: countryPaymentConfigs.countryCode });
   }
 
-  // 3. Default Commission Setting (15.00% platform commission, 0% tax, 7-day settlement hold)
+  // 3. Country-Specific Provider Availability Matrix
+  for (const entry of DEFAULT_COUNTRY_PROVIDER_MATRIX) {
+    await db
+      .insert(countryProviderAvailability)
+      .values(entry)
+      .onConflictDoNothing({ target: countryProviderAvailability.id });
+  }
+
+  // 4. Default Commission Setting (15.00% platform commission, 0% tax, 7-day settlement hold)
   const existingCommission = await db
     .select({ id: commissionSettings.id })
     .from(commissionSettings)
@@ -216,7 +333,39 @@ export async function writeFinancialAuditLog(params: {
   }
 }
 
-function mapMarketRow(r: typeof countryPaymentConfigs.$inferSelect): CountryPaymentConfigItem {
+function mapProviderAvailabilityRow(
+  row: typeof countryProviderAvailability.$inferSelect,
+): CountryProviderAvailabilityItem {
+  const status: ProviderAvailabilityTier =
+    row.availabilityStatus === 'limited' ||
+    row.availabilityStatus === 'requires_additional_provider'
+      ? row.availabilityStatus
+      : 'supported';
+  return {
+    id: row.id,
+    countryCode: row.countryCode,
+    providerCode: row.providerCode,
+    providerDisplayName: row.providerDisplayName,
+    availabilityStatus: status,
+    acceptsPayments: row.acceptsPayments,
+    supportsSettlement: row.supportsSettlement,
+    supportsRefunds: row.supportsRefunds,
+    supportsAutomatedPayouts: row.supportsAutomatedPayouts,
+    supportedMethods: row.supportedMethods ?? [],
+    accountRequirement: row.accountRequirement,
+    notes: row.notes,
+  };
+}
+
+function mapMarketRow(
+  r: typeof countryPaymentConfigs.$inferSelect,
+  providerMatrix?: CountryProviderAvailabilityItem[],
+): CountryPaymentConfigItem {
+  const availability: ProviderAvailabilityTier =
+    r.providerAvailability === 'limited' ||
+    r.providerAvailability === 'requires_additional_provider'
+      ? r.providerAvailability
+      : 'supported';
   return {
     countryCode: r.countryCode,
     countryName: r.countryName,
@@ -224,6 +373,8 @@ function mapMarketRow(r: typeof countryPaymentConfigs.$inferSelect): CountryPaym
     currencySymbol: r.currencySymbol,
     minorUnits: r.minorUnits,
     providerCode: r.providerCode,
+    providerAvailability: availability,
+    availabilityReason: r.availabilityReason ?? '',
     enabled: r.enabled,
     paymentMethods: r.paymentMethods ?? [],
     payoutMethods: r.payoutMethods ?? [],
@@ -235,23 +386,44 @@ function mapMarketRow(r: typeof countryPaymentConfigs.$inferSelect): CountryPaym
     processingFeeFixedMinor: r.processingFeeFixedMinor,
     taxRateBps: r.taxRateBps,
     payoutsEnabled: r.payoutsEnabled,
+    walletFundingEnabled: r.walletFundingEnabled,
+    tokenPurchasesEnabled: r.tokenPurchasesEnabled,
+    walletMaxBalanceMinor: r.walletMaxBalanceMinor,
+    walletTopupPresetsMinor: Array.isArray(r.walletTopupPresetsMinor) ? r.walletTopupPresetsMinor : [],
+    tokenUnitPriceMinor: r.tokenUnitPriceMinor,
+    customTokenPurchaseEnabled: r.customTokenPurchaseEnabled,
+    minTokenPurchase: r.minTokenPurchase,
+    maxTokenPurchase: r.maxTokenPurchase,
     notes: r.notes,
+    providerMatrix,
   };
 }
 
 export async function listMarkets(onlyEnabled = false): Promise<CountryPaymentConfigItem[]> {
   await ensureMonetizationDefaults();
-  const rows = onlyEnabled
-    ? await db
-        .select()
-        .from(countryPaymentConfigs)
-        .where(eq(countryPaymentConfigs.enabled, true))
-        .orderBy(countryPaymentConfigs.countryName)
-    : await db
-        .select()
-        .from(countryPaymentConfigs)
-        .orderBy(countryPaymentConfigs.countryName);
-  return rows.map(mapMarketRow);
+  const [rows, matrixRows] = await Promise.all([
+    onlyEnabled
+      ? db
+          .select()
+          .from(countryPaymentConfigs)
+          .where(eq(countryPaymentConfigs.enabled, true))
+          .orderBy(countryPaymentConfigs.countryName)
+      : db
+          .select()
+          .from(countryPaymentConfigs)
+          .orderBy(countryPaymentConfigs.countryName),
+    db.select().from(countryProviderAvailability),
+  ]);
+
+  const byCountry = new Map<string, CountryProviderAvailabilityItem[]>();
+  for (const entry of matrixRows) {
+    const mapped = mapProviderAvailabilityRow(entry);
+    const list = byCountry.get(entry.countryCode) ?? [];
+    list.push(mapped);
+    byCountry.set(entry.countryCode, list);
+  }
+
+  return rows.map((r) => mapMarketRow(r, byCountry.get(r.countryCode) ?? []));
 }
 
 export async function getMarketByCurrencyOrCountry(
@@ -269,7 +441,12 @@ export async function getMarketByCurrencyOrCountry(
       ),
     )
     .limit(1);
-  return rows[0] ? mapMarketRow(rows[0]) : null;
+  if (!rows[0]) return null;
+  const matrixRows = await db
+    .select()
+    .from(countryProviderAvailability)
+    .where(eq(countryProviderAvailability.countryCode, rows[0].countryCode));
+  return mapMarketRow(rows[0], matrixRows.map(mapProviderAvailabilityRow));
 }
 
 export async function getActiveCommissionSetting(): Promise<CommissionSettingItem> {
@@ -285,6 +462,15 @@ export async function getActiveCommissionSetting(): Promise<CommissionSettingIte
     id: r.id,
     name: r.name,
     platformCommissionBps: r.platformCommissionBps,
+    writerRevenueShareBps: r.writerRevenueShareBps ?? Math.max(0, 10000 - r.platformCommissionBps),
+    processingFeeAllocation:
+      r.processingFeeAllocation === 'writer' || r.processingFeeAllocation === 'shared'
+        ? r.processingFeeAllocation
+        : 'platform',
+    promoTokenEarningsPolicy:
+      r.promoTokenEarningsPolicy === 'subsidized_at_unit_rate'
+        ? 'subsidized_at_unit_rate'
+        : 'no_cash_attribution',
     taxRateBps: r.taxRateBps,
     settlementHoldDays: r.settlementHoldDays,
     isActive: r.isActive,
@@ -294,7 +480,7 @@ export async function getActiveCommissionSetting(): Promise<CommissionSettingIte
 }
 
 export async function getProviderStatusRecord(
-  providerCode = 'flutterwave',
+  providerCode = 'paystack',
 ): Promise<PaymentProviderConfigItem> {
   await ensureMonetizationDefaults();
   const rows = await db
@@ -312,7 +498,7 @@ export async function getProviderStatusRecord(
     row.livePaymentsEnabled &&
     row.liveEligibilityVerified &&
     runtime.liveEnvGateEnabled &&
-    runtime.flutterwaveApiConfigured &&
+    runtime.apiConfigured &&
     !runtime.secretKeyIsTestKey
       ? 'live'
       : 'test';
@@ -330,8 +516,9 @@ export async function getProviderStatusRecord(
     supportsSplitPayments: row.supportsSplitPayments,
     supportsAutomatedPayouts: row.supportsAutomatedPayouts,
     enabled: row.enabled,
-    flutterwaveApiConfigured: runtime.flutterwaveApiConfigured,
-    webhookSecretConfigured: runtime.webhookSecretConfigured,
+    apiConfigured: runtime.apiConfigured,
+    publicKeyConfigured: runtime.publicKeyConfigured,
+    webhookSignatureReady: runtime.webhookSignatureReady,
     liveEnvGateEnabled: runtime.liveEnvGateEnabled,
   };
 }
@@ -406,7 +593,9 @@ export async function initiateCheckoutRecord(
   transactionId: string;
   txRef: string;
   checkoutUrl: string;
-  mode: 'flutterwave_hosted' | 'test_simulator';
+  mode: 'provider_hosted' | 'test_simulator';
+  providerCode: string;
+  providerDisplayName: string;
   environment: PaymentEnvironment;
   currency: string;
   minorUnits: number;
@@ -416,10 +605,9 @@ export async function initiateCheckoutRecord(
 }> {
   await ensureMonetizationDefaults();
 
-  const [buyerRows, pubRows, provider, commission] = await Promise.all([
+  const [buyerRows, pubRows, commission] = await Promise.all([
     db.select().from(users).where(eq(users.uid, buyerUid)).limit(1),
     db.select().from(publications).where(eq(publications.id, input.publicationId)).limit(1),
-    getProviderStatusRecord('flutterwave'),
     getActiveCommissionSetting(),
   ]);
 
@@ -437,9 +625,6 @@ export async function initiateCheckoutRecord(
   if (pub.accessTier !== 'paid' || !pub.priceMinor || pub.priceMinor <= 0 || !pub.currency) {
     throw new AppError(400, 'This publication is free or does not have a valid price configured.');
   }
-  if (!provider.enabled) {
-    throw new AppError(503, 'Payment checkout is currently paused by platform administration.');
-  }
 
   // Check duplicate entitlement (direct or via parent book)
   const existingEntitlements = await getBuyerEntitlementSet(buyerUid, [
@@ -450,9 +635,25 @@ export async function initiateCheckoutRecord(
   }
 
   const market = await getMarketByCurrencyOrCountry(pub.currency);
-  if (!market || !market.enabled) {
-    throw new AppError(400, `Payments in ${pub.currency} are currently unavailable.`);
+  if (!market) {
+    throw new AppError(400, `Payments in ${pub.currency} are not configured.`);
   }
+  if (
+    !market.enabled ||
+    market.providerAvailability === 'requires_additional_provider' ||
+    market.providerCode === 'unassigned'
+  ) {
+    throw new AppError(
+      400,
+      `Payments in ${market.countryName} (${market.currency}) are currently unavailable: ${market.availabilityReason || 'this market requires an additional payment provider.'}`,
+    );
+  }
+
+  const provider = await getProviderStatusRecord(market.providerCode);
+  if (!provider.enabled) {
+    throw new AppError(503, `${provider.displayName} checkout is currently paused by platform administration.`);
+  }
+
   if (pub.priceMinor < market.minTransactionMinor) {
     throw new AppError(
       400,
@@ -540,6 +741,7 @@ export async function initiateCheckoutRecord(
     environment: provider.environment,
     details: {
       txRef,
+      providerCode: provider.code,
       publicationId: pub.id,
       currency: market.currency,
       grossAmountMinor: pub.priceMinor,
@@ -552,6 +754,8 @@ export async function initiateCheckoutRecord(
     txRef,
     checkoutUrl: initRes.checkoutUrl,
     mode: initRes.mode,
+    providerCode: provider.code,
+    providerDisplayName: provider.displayName,
     environment: provider.environment,
     currency: market.currency,
     minorUnits: market.minorUnits,
@@ -577,7 +781,8 @@ export async function getCheckoutTransactionSummary(txRef: string, viewerUid: st
     .from(users)
     .where(eq(users.uid, viewerUid))
     .limit(1);
-  if (tx.buyerUid !== viewerUid && viewerRows[0]?.role !== 'admin') {
+  const viewerRole = viewerRows[0]?.role;
+  if (tx.buyerUid !== viewerUid && viewerRole !== 'admin' && viewerRole !== 'super_admin') {
     throw new AppError(403, 'You do not have permission to view this transaction.');
   }
 
@@ -596,6 +801,8 @@ export async function getCheckoutTransactionSummary(txRef: string, viewerUid: st
   return {
     transactionId: tx.id,
     txRef: tx.txRef,
+    providerCode: tx.providerCode,
+    providerDisplayName: provider.displayName,
     status: tx.status as PaymentTransactionStatus,
     environment: tx.environment as PaymentEnvironment,
     isTest: tx.isTest,
@@ -612,7 +819,7 @@ export async function getCheckoutTransactionSummary(txRef: string, viewerUid: st
     failureReason: tx.failureReason,
     verificationSource: tx.verificationSource,
     verifiedAt: tx.verifiedAt ? formatDateLabel(tx.verifiedAt) : null,
-    flutterwaveApiConfigured: provider.flutterwaveApiConfigured,
+    apiConfigured: provider.apiConfigured,
     checkoutUrl: tx.checkoutUrl,
   };
 }
@@ -921,6 +1128,25 @@ export async function verifyAndFinalizeTransaction(input: {
   });
 
   if (!finalized.alreadyFinalized) {
+    if (tx.writerUid && tx.buyerUid && tx.writerUid !== tx.buyerUid) {
+      try {
+        const grossLabel = formatMoneyMinor(finalBreakdown.grossAmountMinor, tx.currency, tx.minorUnits);
+        const netLabel = formatMoneyMinor(finalBreakdown.writerNetMinor, tx.currency, tx.minorUnits);
+        await db.insert(notifications).values({
+          id: `notif-${crypto.randomUUID()}`,
+          recipientUid: tx.writerUid,
+          actorUid: tx.buyerUid,
+          type: 'purchase',
+          publicationId: tx.publicationId,
+          dedupeKey: `purchase:${tx.id}`,
+          message: `unlocked "${tx.publicationTitleSnapshot}" for ${grossLabel} (${netLabel} net credited${tx.isTest ? ' · Test Mode' : ''}).`,
+          read: false,
+        });
+      } catch (notifErr) {
+        console.error('Failed to insert sale notification:', notifErr);
+      }
+    }
+
     await writeFinancialAuditLog({
       actorUid: input.actorUid,
       actorRole: input.actorRole,
@@ -954,11 +1180,12 @@ export async function verifyAndFinalizeTransaction(input: {
 }
 
 // ============================================================================
-// SECURE, IDEMPOTENT FLUTTERWAVE WEBHOOK PROCESSING
+// SECURE, IDEMPOTENT PAYSTACK WEBHOOK PROCESSING (HMAC-SHA512 OVER RAW BODY)
 // ============================================================================
 
-export async function processFlutterwaveWebhook(
+export async function processPaystackWebhook(
   headers: Record<string, string | string[] | undefined>,
+  rawBody: string | Buffer,
   body: unknown,
   options?: { allowTestSimulatorBypass?: boolean },
 ): Promise<{
@@ -968,8 +1195,8 @@ export async function processFlutterwaveWebhook(
   result: string;
 }> {
   await ensureMonetizationDefaults();
-  const adapter = getPaymentProvider('flutterwave');
-  const sig = adapter.verifyWebhookSignature(headers);
+  const adapter = getPaymentProvider('paystack');
+  const sig = adapter.verifyWebhookSignature(headers, rawBody);
   const parsed = adapter.parseWebhookPayload(body);
 
   const signatureValid = sig.valid || Boolean(options?.allowTestSimulatorBypass);
@@ -979,7 +1206,7 @@ export async function processFlutterwaveWebhook(
     .insert(paymentWebhookEvents)
     .values({
       id: `wh-${crypto.randomUUID()}`,
-      providerCode: 'flutterwave',
+      providerCode: 'paystack',
       providerEventId: parsed.providerEventId,
       eventType: parsed.eventType,
       txRef: parsed.txRef,
@@ -1008,7 +1235,11 @@ export async function processFlutterwaveWebhook(
       action: 'webhook_signature_rejected',
       entityType: 'payment_webhook_event',
       entityId: eventRowId,
-      details: { providerEventId: parsed.providerEventId, reason: sig.reason },
+      details: {
+        providerCode: 'paystack',
+        providerEventId: parsed.providerEventId,
+        reason: sig.reason,
+      },
     });
     return {
       accepted: false,
@@ -1019,6 +1250,8 @@ export async function processFlutterwaveWebhook(
   }
 
   let processingResult = 'acknowledged_no_action';
+  const evt = parsed.eventType.toLowerCase();
+
   if (parsed.txRef) {
     const txRows = await db
       .select()
@@ -1026,10 +1259,91 @@ export async function processFlutterwaveWebhook(
       .where(eq(paymentTransactions.txRef, parsed.txRef))
       .limit(1);
     const tx = txRows[0];
-    if (tx) {
+
+    if (!tx) {
+      if (parsed.txRef.startsWith('wtop-')) {
+        const { handleWalletPaystackWebhookEvent } = await import('./walletRepository.ts');
+        const walletOutcome = await handleWalletPaystackWebhookEvent(parsed);
+        processingResult = walletOutcome.handled ? walletOutcome.result : 'wallet_tx_ref_not_found';
+      } else {
+        const { handleVaultPaystackWebhookEvent } = await import('./vaultRepository.ts');
+        const vaultOutcome = await handleVaultPaystackWebhookEvent(parsed);
+        processingResult = vaultOutcome.handled ? vaultOutcome.result : 'tx_ref_not_found';
+      }
+    } else if (evt === 'refund.processed') {
+      // Idempotently finalize refund & revoke access when Paystack confirms refund.processed
+      const existingRefund = await db
+        .select()
+        .from(refundsReversals)
+        .where(eq(refundsReversals.transactionId, tx.id))
+        .limit(1);
+      if (existingRefund[0]?.status === 'processed') {
+        processingResult = 'idempotent_refund_processed';
+      } else {
+        await adminProcessRefundOrDispute('system-webhook', {
+          refundId: existingRefund[0]?.id,
+          transactionId: existingRefund[0] ? undefined : tx.id,
+          kind: 'refund',
+          reason: existingRefund[0]?.reason ?? 'Confirmed via Paystack refund.processed webhook',
+          decision: 'processed',
+          revokeAccess: true,
+          adminNote: 'Synced from Paystack refund.processed webhook',
+          providerRefundRef: parsed.providerTransactionId ?? undefined,
+          skipProviderRefundApi: true,
+        });
+        processingResult = 'refund_processed_synced';
+      }
+    } else if (evt === 'refund.failed') {
+      await writeFinancialAuditLog({
+        actorRole: 'webhook',
+        action: 'paystack_refund_failed_webhook',
+        entityType: 'payment_transaction',
+        entityId: tx.id,
+        environment: tx.environment === 'live' ? 'live' : 'test',
+        details: { txRef: tx.txRef, providerEventId: parsed.providerEventId },
+      });
+      processingResult = 'refund_failed_logged';
+    } else if (evt === 'charge.dispute.create') {
+      const existingDispute = await db
+        .select()
+        .from(refundsReversals)
+        .where(
+          and(
+            eq(refundsReversals.transactionId, tx.id),
+            eq(refundsReversals.kind, 'dispute'),
+          ),
+        )
+        .limit(1);
+      if (existingDispute.length === 0 && tx.status === 'successful') {
+        await adminProcessRefundOrDispute('system-webhook', {
+          transactionId: tx.id,
+          kind: 'dispute',
+          reason: 'Paystack charge.dispute.create webhook notification',
+          decision: 'processed',
+          revokeAccess: true,
+          adminNote: 'Automatically placed on dispute hold from Paystack webhook',
+          skipProviderRefundApi: true,
+        });
+        processingResult = 'dispute_hold_created';
+      } else {
+        processingResult = 'dispute_already_recorded';
+      }
+    } else if (evt === 'charge.dispute.resolve') {
+      await writeFinancialAuditLog({
+        actorRole: 'webhook',
+        action: 'paystack_dispute_resolved_webhook',
+        entityType: 'payment_transaction',
+        entityId: tx.id,
+        environment: tx.environment === 'live' ? 'live' : 'test',
+        details: { txRef: tx.txRef, status: parsed.status },
+      });
+      processingResult = 'dispute_resolved_logged';
+    } else {
+      // Standard payment events: charge.success, charge.failed, etc.
+      // Always re-verify server-side via verifyAndFinalizeTransaction before unlocking.
       const runtime = adapter.getRuntimeStatus();
       const simulatedOutcome =
-        !runtime.flutterwaveApiConfigured && tx.isTest
+        !runtime.apiConfigured && tx.isTest
           ? parsed.status === 'successful'
             ? 'successful'
             : parsed.status === 'cancelled'
@@ -1046,8 +1360,6 @@ export async function processFlutterwaveWebhook(
       processingResult = verifyRes.alreadyFinalized
         ? `idempotent_${verifyRes.status}`
         : `verified_${verifyRes.status}`;
-    } else {
-      processingResult = 'tx_ref_not_found';
     }
   }
 
@@ -1288,7 +1600,7 @@ async function promoteMaturedPendingCredits(writerUid: string): Promise<void> {
     .where(
       and(
         eq(writerEarningsLedger.writerUid, writerUid),
-        eq(writerEarningsLedger.entryType, 'sale_credit'),
+        inArray(writerEarningsLedger.entryType, ['sale_credit', 'token_unlock_credit']),
         eq(writerEarningsLedger.availabilityStatus, 'pending'),
         sql`${writerEarningsLedger.availableAt} <= ${now}`,
       ),
@@ -1306,7 +1618,7 @@ export async function getWriterEarningsDashboard(
     await Promise.all([
       getActiveCommissionSetting(),
       listMarkets(false),
-      getProviderStatusRecord('flutterwave'),
+      getProviderStatusRecord('paystack'),
       db
         .select()
         .from(writerEarningsLedger)
@@ -1320,6 +1632,7 @@ export async function getWriterEarningsDashboard(
           accessTier: publications.accessTier,
           currency: publications.currency,
           priceMinor: publications.priceMinor,
+          tokenPrice: publications.tokenPrice,
         })
         .from(publications)
         .where(eq(publications.authorUid, writerUid))
@@ -1401,7 +1714,7 @@ export async function getWriterEarningsDashboard(
       available: 0,
       completedPayouts: 0,
     };
-    if (row.entryType === 'sale_credit') {
+    if (row.entryType === 'sale_credit' || row.entryType === 'token_unlock_credit') {
       if (row.availabilityStatus === 'pending') slot.pending += row.netAmountMinor;
       else if (row.availabilityStatus === 'available') slot.available += row.netAmountMinor;
     } else if (row.entryType === 'refund_debit' || row.entryType === 'dispute_hold') {
@@ -1434,7 +1747,7 @@ export async function getWriterEarningsDashboard(
 
   for (const row of filteredLedger) {
     const agg = ensureCurr(row.currency, row.minorUnits);
-    if (row.entryType === 'sale_credit') {
+    if (row.entryType === 'sale_credit' || row.entryType === 'token_unlock_credit') {
       agg.salesCount += 1;
       agg.grossRevenueMinor += row.grossAmountMinor;
       agg.platformCommissionMinor += row.platformCommissionMinor;
@@ -1451,12 +1764,14 @@ export async function getWriterEarningsDashboard(
         currency: row.currency,
         minorUnits: row.minorUnits,
         salesCount: 0,
+        tokensSpent: 0,
         grossRevenueMinor: 0,
         platformCommissionMinor: 0,
         processingFeesMinor: 0,
         netEarningsMinor: 0,
       };
       pe.salesCount += 1;
+      pe.tokensSpent += row.tokensSpent ?? 0;
       pe.grossRevenueMinor += row.grossAmountMinor;
       pe.platformCommissionMinor += row.platformCommissionMinor;
       pe.processingFeesMinor += row.processingFeeMinor;
@@ -1482,7 +1797,12 @@ export async function getWriterEarningsDashboard(
     return {
       id: row.id,
       entryType: row.entryType,
+      sourceType: row.sourceType,
       txRef: row.transactionId ? txRefMap.get(row.transactionId) ?? null : null,
+      tokenUnlockId: row.tokenUnlockId ?? null,
+      tokensSpent: row.tokensSpent ?? 0,
+      purchasedTokensSpent: row.purchasedTokensSpent ?? 0,
+      promoTokensSpent: row.promoTokensSpent ?? 0,
       publicationId: row.publicationId,
       publicationTitle: pubMeta?.title ?? row.description,
       currency: row.currency,
@@ -1554,6 +1874,7 @@ export async function getWriterEarningsDashboard(
       accessTier: p.accessTier === 'paid' ? 'paid' : 'free',
       currency: p.currency,
       priceMinor: p.priceMinor,
+      tokenPrice: p.tokenPrice ?? null,
     })),
   };
 }
@@ -1791,7 +2112,7 @@ export async function getAdminMonetizationDashboard(filters?: {
     auditLogs,
     allLedger,
   ] = await Promise.all([
-    getProviderStatusRecord('flutterwave'),
+    getProviderStatusRecord('paystack'),
     listMarkets(false),
     getActiveCommissionSetting(),
     db.select().from(commissionSettings).orderBy(desc(commissionSettings.effectiveFrom)).limit(10),
@@ -1926,7 +2247,7 @@ export async function getAdminMonetizationDashboard(filters?: {
       netMinor: 0,
       paidOutMinor: 0,
     };
-    if (row.entryType === 'sale_credit') {
+    if (row.entryType === 'sale_credit' || row.entryType === 'token_unlock_credit') {
       slot.salesCount += 1;
       slot.grossMinor += row.grossAmountMinor;
       slot.commissionMinor += row.platformCommissionMinor;
@@ -2053,6 +2374,15 @@ export async function getAdminMonetizationDashboard(filters?: {
       id: c.id,
       name: c.name,
       platformCommissionBps: c.platformCommissionBps,
+      writerRevenueShareBps: c.writerRevenueShareBps ?? Math.max(0, 10000 - c.platformCommissionBps),
+      processingFeeAllocation:
+        c.processingFeeAllocation === 'writer' || c.processingFeeAllocation === 'shared'
+          ? c.processingFeeAllocation
+          : 'platform',
+      promoTokenEarningsPolicy:
+        c.promoTokenEarningsPolicy === 'subsidized_at_unit_rate'
+          ? 'subsidized_at_unit_rate'
+          : 'no_cash_attribution',
       taxRateBps: c.taxRateBps,
       settlementHoldDays: c.settlementHoldDays,
       isActive: c.isActive,
@@ -2089,6 +2419,9 @@ export async function adminUpdateCommissionSetting(
   input: {
     name?: string;
     platformCommissionBps: number;
+    writerRevenueShareBps?: number;
+    processingFeeAllocation?: 'platform' | 'writer' | 'shared';
+    promoTokenEarningsPolicy?: 'no_cash_attribution' | 'subsidized_at_unit_rate';
     taxRateBps?: number;
     settlementHoldDays?: number;
     notes?: string;
@@ -2098,6 +2431,18 @@ export async function adminUpdateCommissionSetting(
   if (!Number.isFinite(bps) || bps < 0 || bps > 5000) {
     throw new AppError(400, 'Platform commission must be between 0% and 50% (0–5000 bps).');
   }
+  const writerShareBps =
+    typeof input.writerRevenueShareBps === 'number' && Number.isFinite(input.writerRevenueShareBps)
+      ? Math.max(0, Math.min(10000, Math.round(input.writerRevenueShareBps)))
+      : 10000 - bps;
+  const feeAlloc =
+    input.processingFeeAllocation === 'writer' || input.processingFeeAllocation === 'shared'
+      ? input.processingFeeAllocation
+      : 'platform';
+  const promoPolicy =
+    input.promoTokenEarningsPolicy === 'subsidized_at_unit_rate'
+      ? 'subsidized_at_unit_rate'
+      : 'no_cash_attribution';
   const taxBps = Math.max(0, Math.min(3000, Math.round(Number(input.taxRateBps ?? 0))));
   const holdDays = Math.max(0, Math.min(30, Math.round(Number(input.settlementHoldDays ?? 7))));
 
@@ -2114,6 +2459,9 @@ export async function adminUpdateCommissionSetting(
       id: newId,
       name: input.name?.trim().slice(0, 80) || 'Updated Revenue Share',
       platformCommissionBps: bps,
+      writerRevenueShareBps: writerShareBps,
+      processingFeeAllocation: feeAlloc,
+      promoTokenEarningsPolicy: promoPolicy,
       taxRateBps: taxBps,
       settlementHoldDays: holdDays,
       isActive: true,
@@ -2130,7 +2478,14 @@ export async function adminUpdateCommissionSetting(
     action: 'commission_settings_updated',
     entityType: 'commission_setting',
     entityId: newId,
-    details: { platformCommissionBps: bps, taxRateBps: taxBps, settlementHoldDays: holdDays },
+    details: {
+      platformCommissionBps: bps,
+      writerRevenueShareBps: writerShareBps,
+      processingFeeAllocation: feeAlloc,
+      promoTokenEarningsPolicy: promoPolicy,
+      taxRateBps: taxBps,
+      settlementHoldDays: holdDays,
+    },
   });
 
   return getActiveCommissionSetting();
@@ -2142,6 +2497,7 @@ export async function adminUpdateMarketConfig(
   patch: {
     enabled?: boolean;
     payoutsEnabled?: boolean;
+    providerCode?: string;
     paymentMethods?: string[];
     payoutMethods?: string[];
     minTransactionMinor?: number;
@@ -2159,10 +2515,32 @@ export async function adminUpdateMarketConfig(
     .where(eq(countryPaymentConfigs.countryCode, code))
     .limit(1);
   if (existing.length === 0) throw new AppError(404, `Market "${code}" not found.`);
+  const current = existing[0];
+
+  const nextProviderCode =
+    typeof patch.providerCode === 'string' && patch.providerCode.trim()
+      ? patch.providerCode.trim().toLowerCase()
+      : current.providerCode;
+
+  if (patch.enabled === true) {
+    if (
+      current.providerAvailability === 'requires_additional_provider' ||
+      nextProviderCode === 'unassigned' ||
+      !listRegisteredProviderCodes().includes(nextProviderCode)
+    ) {
+      throw new AppError(
+        400,
+        `${current.countryName} (${current.currency}) cannot be enabled until a supported payment provider is integrated and assigned for this country.`,
+      );
+    }
+  }
 
   const updateSet: Partial<typeof countryPaymentConfigs.$inferInsert> = {
     updatedAt: new Date(),
   };
+  if (typeof patch.providerCode === 'string' && patch.providerCode.trim()) {
+    updateSet.providerCode = nextProviderCode;
+  }
   if (typeof patch.enabled === 'boolean') updateSet.enabled = patch.enabled;
   if (typeof patch.payoutsEnabled === 'boolean') updateSet.payoutsEnabled = patch.payoutsEnabled;
   if (Array.isArray(patch.paymentMethods)) {
@@ -2205,12 +2583,17 @@ export async function adminUpdateMarketConfig(
     details: patch as Record<string, unknown>,
   });
 
-  return mapMarketRow(updated);
+  const matrixRows = await db
+    .select()
+    .from(countryProviderAvailability)
+    .where(eq(countryProviderAvailability.countryCode, code));
+  return mapMarketRow(updated, matrixRows.map(mapProviderAvailabilityRow));
 }
 
 export async function adminUpdateProviderConfig(
   adminUid: string,
   patch: {
+    providerCode?: string;
     accountType?: 'personal_temporary' | 'business' | 'marketplace';
     environment?: PaymentEnvironment;
     livePaymentsEnabled?: boolean;
@@ -2221,15 +2604,16 @@ export async function adminUpdateProviderConfig(
   },
 ): Promise<PaymentProviderConfigItem> {
   await ensureMonetizationDefaults();
+  const providerCode = (patch.providerCode ?? 'paystack').trim().toLowerCase();
   const rows = await db
     .select()
     .from(paymentProviders)
-    .where(eq(paymentProviders.code, 'flutterwave'))
+    .where(eq(paymentProviders.code, providerCode))
     .limit(1);
   const current = rows[0];
-  if (!current) throw new AppError(404, 'Flutterwave provider configuration not found.');
+  if (!current) throw new AppError(404, `Payment provider "${providerCode}" configuration not found.`);
 
-  const adapter = getPaymentProvider('flutterwave');
+  const adapter = getPaymentProvider(providerCode);
   const runtime = adapter.getRuntimeStatus();
 
   const nextEligibility =
@@ -2245,16 +2629,16 @@ export async function adminUpdateProviderConfig(
         'Live payments remain locked on the server (ALLOW_LIVE_PAYMENTS is not set to "true").',
       );
     }
-    if (!runtime.flutterwaveApiConfigured || runtime.secretKeyIsTestKey) {
+    if (!runtime.apiConfigured || runtime.secretKeyIsTestKey) {
       throw new AppError(
         400,
-        'Configure a verified live FLUTTERWAVE_SECRET_KEY in server secrets before enabling live mode.',
+        'Configure a verified live PAYSTACK_SECRET_KEY (sk_live_...) in server secrets before enabling live mode.',
       );
     }
     if (!nextEligibility) {
       throw new AppError(
         400,
-        'Confirm Flutterwave account eligibility and settlement verification before enabling live payments.',
+        'Confirm Paystack account eligibility, business compliance, and settlement verification before enabling live payments.',
       );
     }
   }
@@ -2291,19 +2675,19 @@ export async function adminUpdateProviderConfig(
   await db
     .update(paymentProviders)
     .set(updateSet)
-    .where(eq(paymentProviders.code, 'flutterwave'));
+    .where(eq(paymentProviders.code, providerCode));
 
   await writeFinancialAuditLog({
     actorUid: adminUid,
     actorRole: 'admin',
     action: 'provider_config_updated',
     entityType: 'payment_provider',
-    entityId: 'flutterwave',
+    entityId: providerCode,
     environment: updateSet.environment === 'live' ? 'live' : 'test',
     details: patch as Record<string, unknown>,
   });
 
-  return getProviderStatusRecord('flutterwave');
+  return getProviderStatusRecord(providerCode);
 }
 
 export async function adminReviewPayoutRequest(
@@ -2427,6 +2811,29 @@ export async function adminReviewPayoutRequest(
     },
   });
 
+  if (req.writerUid && (input.status === 'approved' || input.status === 'paid' || input.status === 'rejected' || input.status === 'failed')) {
+    try {
+      const amountLabel = formatMoneyMinor(req.amountMinor, req.currency, req.minorUnits);
+      const statusCopy: Record<string, string> = {
+        approved: `approved your payout request of ${amountLabel}. Settlement is being prepared.`,
+        paid: `settled your payout of ${amountLabel} to ${req.destinationSummary}.`,
+        rejected: `declined your payout request of ${amountLabel}.${input.adminNote ? ` Note: ${input.adminNote}` : ''}`,
+        failed: `marked your payout of ${amountLabel} as failed.${input.failureReason ? ` Reason: ${input.failureReason}` : ''}`,
+      };
+      await db.insert(notifications).values({
+        id: `notif-${crypto.randomUUID()}`,
+        recipientUid: req.writerUid,
+        actorUid: adminUid,
+        type: 'payout',
+        dedupeKey: `payout:${req.id}:${input.status}`,
+        message: statusCopy[input.status] ?? `updated your payout request of ${amountLabel}.`,
+        read: false,
+      });
+    } catch (notifErr) {
+      console.error('Failed to insert payout notification:', notifErr);
+    }
+  }
+
   return {
     id: updated.id,
     writerUid: updated.writerUid,
@@ -2457,6 +2864,7 @@ export async function adminProcessRefundOrDispute(
     revokeAccess?: boolean;
     adminNote?: string;
     providerRefundRef?: string;
+    skipProviderRefundApi?: boolean;
   },
 ): Promise<RefundReversalItem> {
   const now = new Date();
@@ -2504,7 +2912,7 @@ export async function adminProcessRefundOrDispute(
         amountMinor: tx.grossAmountMinor,
         status: 'requested',
         revokeAccess: input.revokeAccess !== false,
-        requestedByUid: adminUid,
+        requestedByUid: adminUid === 'system-webhook' ? null : adminUid,
       })
       .returning();
     refundRow = inserted;
@@ -2516,6 +2924,38 @@ export async function adminProcessRefundOrDispute(
   const shouldRevoke =
     typeof input.revokeAccess === 'boolean' ? input.revokeAccess : target.revokeAccess;
 
+  // Execute Paystack Refund API when processing a refund for a real Paystack API transaction
+  let resolvedProviderRefundRef = input.providerRefundRef?.trim() || target.providerRefundRef;
+  if (
+    input.decision === 'processed' &&
+    target.kind === 'refund' &&
+    !input.skipProviderRefundApi &&
+    !resolvedProviderRefundRef
+  ) {
+    const txLookup = await db
+      .select()
+      .from(paymentTransactions)
+      .where(eq(paymentTransactions.id, target.transactionId))
+      .limit(1);
+    const origTx = txLookup[0];
+    if (origTx && origTx.verificationSource === 'paystack_api') {
+      const adapter = getPaymentProvider(origTx.providerCode);
+      if (adapter.initiateRefund && adapter.getRuntimeStatus().apiConfigured) {
+        const apiRefund = await adapter.initiateRefund({
+          txRef: origTx.txRef,
+          providerTransactionId: origTx.providerTransactionId,
+          amountMinor: target.amountMinor,
+          currency: target.currency,
+          reason: target.reason,
+          environment: origTx.environment === 'live' ? 'live' : 'test',
+        });
+        if (apiRefund.providerRefundRef) {
+          resolvedProviderRefundRef = apiRefund.providerRefundRef;
+        }
+      }
+    }
+  }
+
   const updated = await db.transaction(async (trx) => {
     const [u] = await trx
       .update(refundsReversals)
@@ -2523,8 +2963,8 @@ export async function adminProcessRefundOrDispute(
         status: input.decision,
         revokeAccess: shouldRevoke,
         adminNote: input.adminNote?.trim().slice(0, 400) || target.adminNote,
-        providerRefundRef: input.providerRefundRef?.trim() || target.providerRefundRef,
-        reviewedByUid: adminUid,
+        providerRefundRef: resolvedProviderRefundRef,
+        reviewedByUid: adminUid === 'system-webhook' ? target.reviewedByUid : adminUid,
         processedAt: input.decision === 'processed' ? now : target.processedAt,
         updatedAt: now,
       })
@@ -2604,9 +3044,12 @@ export async function adminProcessRefundOrDispute(
     return u;
   });
 
+  const isWebhookActor = adminUid === 'system-webhook';
+  const resolvedActorUid = isWebhookActor ? null : adminUid;
+
   await writeFinancialAuditLog({
-    actorUid: adminUid,
-    actorRole: 'admin',
+    actorUid: resolvedActorUid,
+    actorRole: isWebhookActor ? 'webhook' : 'admin',
     action: `refund_${input.decision}`,
     entityType: 'refund_reversal',
     entityId: updated.id,
@@ -2619,6 +3062,47 @@ export async function adminProcessRefundOrDispute(
       adminNote: input.adminNote ?? null,
     },
   });
+
+  if (input.decision === 'processed' || input.decision === 'rejected') {
+    const amountLabel = formatMoneyMinor(updated.amountMinor, updated.currency, updated.minorUnits);
+    const buyerNotifActor = resolvedActorUid ?? updated.writerUid ?? updated.buyerUid;
+    if (updated.buyerUid && buyerNotifActor) {
+      try {
+        await db.insert(notifications).values({
+          id: `notif-${crypto.randomUUID()}`,
+          recipientUid: updated.buyerUid,
+          actorUid: buyerNotifActor,
+          type: 'refund',
+          publicationId: updated.publicationId,
+          dedupeKey: `refund:buyer:${updated.id}:${input.decision}`,
+          message:
+            input.decision === 'processed'
+              ? `processed your ${updated.kind} of ${amountLabel}.${updated.revokeAccess ? ' Reading access was revoked.' : ''}`
+              : `reviewed and declined your ${updated.kind} request of ${amountLabel}.${input.adminNote ? ` Note: ${input.adminNote}` : ''}`,
+          read: false,
+        });
+      } catch (notifErr) {
+        console.error('Failed to insert buyer refund notification:', notifErr);
+      }
+    }
+    const writerNotifActor = resolvedActorUid ?? updated.buyerUid ?? updated.writerUid;
+    if (input.decision === 'processed' && updated.writerUid && writerNotifActor) {
+      try {
+        await db.insert(notifications).values({
+          id: `notif-${crypto.randomUUID()}`,
+          recipientUid: updated.writerUid,
+          actorUid: writerNotifActor,
+          type: 'refund',
+          publicationId: updated.publicationId,
+          dedupeKey: `refund:writer:${updated.id}:${input.decision}`,
+          message: `processed a ${updated.kind} of ${amountLabel}. Your earnings ledger has been adjusted accordingly.`,
+          read: false,
+        });
+      } catch (notifErr) {
+        console.error('Failed to insert writer refund notification:', notifErr);
+      }
+    }
+  }
 
   return {
     id: updated.id,

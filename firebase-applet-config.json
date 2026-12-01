@@ -3,6 +3,7 @@
   "appId": "1:165235076583:web:f85120d11c2215ba1ae142",
   "apiKey": "AIzaSyAyDydTfghtWhgoWIo9EjQd8eCgNlOMrPk",
   "authDomain": "autonomous-sublime-wdrm3.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-futuregarden-d400111e-1c8d-4994-9618-fbb8387a5cec",
   "storageBucket": "autonomous-sublime-wdrm3.firebasestorage.app",
   "messagingSenderId": "165235076583",
   "measurementId": "",

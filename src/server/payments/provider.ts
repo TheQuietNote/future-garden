@@ -1,11 +1,11 @@
 import crypto from 'crypto';
-import { PaymentEnvironment } from '../../types/domain.ts';
+import type { PaymentEnvironment } from '../../types/domain.ts';
 
 export interface ProviderRuntimeStatus {
   providerCode: string;
-  flutterwaveApiConfigured: boolean;
+  apiConfigured: boolean;
   publicKeyConfigured: boolean;
-  webhookSecretConfigured: boolean;
+  webhookSignatureReady: boolean;
   liveEnvGateEnabled: boolean;
   secretKeyIsTestKey: boolean;
   configuredEnvMode: PaymentEnvironment;
@@ -27,11 +27,13 @@ export interface CheckoutInitInput {
   buyerUid: string;
   writerUid: string;
   redirectUrl: string;
+  checkoutPathPrefix?: string;
+  itemKind?: 'publication' | 'vault_campaign' | 'wallet_topup';
 }
 
 export interface CheckoutInitOutput {
   checkoutUrl: string;
-  mode: 'flutterwave_hosted' | 'test_simulator';
+  mode: 'provider_hosted' | 'test_simulator';
   providerReference?: string | null;
 }
 
@@ -47,7 +49,7 @@ export interface VerifyTransactionInput {
 }
 
 export interface ProviderVerificationResult {
-  verificationSource: 'flutterwave_api' | 'test_simulator';
+  verificationSource: 'paystack_api' | 'provider_api' | 'test_simulator';
   status: 'successful' | 'failed' | 'pending' | 'cancelled' | 'abandoned';
   txRef: string;
   providerTransactionId: string | null;
@@ -56,6 +58,23 @@ export interface ProviderVerificationResult {
   currency: string;
   failureReason?: string | null;
   rawPayload: Record<string, unknown>;
+}
+
+export interface RefundInitInput {
+  txRef: string;
+  providerTransactionId?: string | null;
+  amountMinor: number;
+  currency: string;
+  reason?: string;
+  environment: PaymentEnvironment;
+}
+
+export interface RefundInitOutput {
+  executedViaApi: boolean;
+  providerRefundRef: string | null;
+  status: 'processed' | 'pending' | 'manual_required';
+  message: string;
+  rawPayload?: Record<string, unknown>;
 }
 
 export interface ParsedWebhookEvent {
@@ -73,7 +92,11 @@ export interface PaymentProviderAdapter {
   getRuntimeStatus(): ProviderRuntimeStatus;
   initializeCheckout(input: CheckoutInitInput): Promise<CheckoutInitOutput>;
   verifyTransaction(input: VerifyTransactionInput): Promise<ProviderVerificationResult>;
-  verifyWebhookSignature(headers: Record<string, string | string[] | undefined>): {
+  initiateRefund?(input: RefundInitInput): Promise<RefundInitOutput>;
+  verifyWebhookSignature(
+    headers: Record<string, string | string[] | undefined>,
+    rawBody: string | Buffer,
+  ): {
     valid: boolean;
     reason?: string;
   };

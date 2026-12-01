@@ -14,6 +14,12 @@ const DEFAULT_NOTIF_PREFS: NotificationPreferences = {
   notifyCommunityReplies: true,
   notifyFollowedPublications: true,
   notifyBookVaultUpdates: true,
+  notifyReviews: true,
+  notifyReviewHelpful: true,
+  notifyListFollows: true,
+  notifyGenreReleases: false,
+  notifyCollectionUpdates: true,
+  notifyRecommendations: false,
 };
 
 export function AccountSettingsPage() {
@@ -42,6 +48,9 @@ export function AccountSettingsPage() {
   const [readingInterests, setReadingInterests] = useState<string[]>(
     currentUser?.readingInterests ?? [],
   );
+  const [followedTopicsInput, setFollowedTopicsInput] = useState<string>(
+    (currentUser?.followedTopics ?? []).join(', '),
+  );
   const [profileVisibility, setProfileVisibility] = useState<'public' | 'members'>(
     currentUser?.profileVisibility ?? 'public',
   );
@@ -53,6 +62,9 @@ export function AccountSettingsPage() {
   );
   const [showFollowersList, setShowFollowersList] = useState<boolean>(
     currentUser?.showFollowersList ?? true,
+  );
+  const [showPublicReviews, setShowPublicReviews] = useState<boolean>(
+    currentUser?.showPublicReviews ?? true,
   );
   const [allowComments, setAllowComments] = useState<boolean>(
     currentUser?.allowComments ?? true,
@@ -70,10 +82,12 @@ export function AccountSettingsPage() {
     if (!currentUser) return;
     setPreferredWorkspace(currentUser.preferredWorkspace ?? 'reader');
     setReadingInterests(currentUser.readingInterests ?? []);
+    setFollowedTopicsInput((currentUser.followedTopics ?? []).join(', '));
     setProfileVisibility(currentUser.profileVisibility ?? 'public');
     setShowReadingActivity(currentUser.showReadingActivity ?? true);
     setShowCommunityActivity(currentUser.showCommunityActivity ?? true);
     setShowFollowersList(currentUser.showFollowersList ?? true);
+    setShowPublicReviews(currentUser.showPublicReviews ?? true);
     setAllowComments(currentUser.allowComments ?? true);
   }, [currentUser]);
 
@@ -120,12 +134,19 @@ export function AccountSettingsPage() {
     setError(null);
     setStatusMsg(null);
     try {
+      const followedTopics = followedTopicsInput
+        .split(',')
+        .map((t) => t.trim().toLowerCase().replace(/^#/, ''))
+        .filter(Boolean)
+        .slice(0, 12);
       await updateCurrentUserProfile({
         readingInterests,
+        followedTopics,
         profileVisibility,
         showReadingActivity,
         showCommunityActivity,
         showFollowersList,
+        showPublicReviews,
         allowComments,
       });
       setStatusMsg('Profile privacy and reading interests saved.');
@@ -203,7 +224,37 @@ export function AccountSettingsPage() {
     {
       key: 'notifyBookVaultUpdates',
       label: 'Book Vault updates',
-      description: 'Campaign and release updates once Book Vault launches.',
+      description: 'Campaign milestones, progress notes, and release announcements.',
+    },
+    {
+      key: 'notifyReviews',
+      label: 'Reader reviews on your publications',
+      description: 'When a reader publishes a rating or review on your work.',
+    },
+    {
+      key: 'notifyReviewHelpful',
+      label: 'Helpful votes on your reviews',
+      description: 'When another reader marks one of your reviews helpful.',
+    },
+    {
+      key: 'notifyListFollows',
+      label: 'Public reading list followers',
+      description: 'When another reader saves or follows one of your public reading lists.',
+    },
+    {
+      key: 'notifyCollectionUpdates',
+      label: 'Curated collection updates',
+      description: 'When new works are added to curated collections you follow.',
+    },
+    {
+      key: 'notifyGenreReleases',
+      label: 'New releases in your favourite genres (Opt-in)',
+      description: 'Receive discovery alerts when notable works publish in your selected interests.',
+    },
+    {
+      key: 'notifyRecommendations',
+      label: 'Personalized discovery digests (Opt-in)',
+      description: 'Occasional tailored recommendations based on your reading activity.',
     },
   ];
 
@@ -414,6 +465,26 @@ export function AccountSettingsPage() {
                 );
               })}
             </div>
+
+            <div className="mt-4">
+              <label
+                htmlFor="followed-topics-input"
+                className="block text-xs font-medium text-ink mb-1"
+              >
+                Followed topics (comma-separated, up to 12)
+              </label>
+              <input
+                id="followed-topics-input"
+                type="text"
+                value={followedTopicsInput}
+                onChange={(e) => setFollowedTopicsInput(e.target.value)}
+                placeholder="e.g. lagos, urbanism, poetry, memoir, speculative"
+                className="w-full px-3.5 py-2 rounded-md bg-canvas border border-hairline text-xs text-ink"
+              />
+              <p className="mt-1 text-[11px] text-muted">
+                Used to strengthen topic-based recommendations in Discover.
+              </p>
+            </div>
           </div>
 
           <div className="pt-5 border-t border-hairline space-y-4">
@@ -479,6 +550,21 @@ export function AccountSettingsPage() {
                 type="checkbox"
                 checked={showFollowersList}
                 onChange={(e) => setShowFollowersList(e.target.checked)}
+                className="mt-1 accent-deep-teal"
+              />
+            </label>
+
+            <label className="flex items-start justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-xs font-medium text-ink">Show public reviews on profile</div>
+                <div className="text-xs text-muted">
+                  Allow other readers to browse your published book and essay reviews on your profile.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={showPublicReviews}
+                onChange={(e) => setShowPublicReviews(e.target.checked)}
                 className="mt-1 accent-deep-teal"
               />
             </label>

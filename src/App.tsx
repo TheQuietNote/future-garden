@@ -1,8 +1,13 @@
 import { PlatformProvider, usePlatform } from './context/PlatformContext';
 import { AccountSettingsPage } from './pages/AccountSettingsPage';
+import { AdminBookVaultPage } from './pages/AdminBookVaultPage';
+import { AdminDashboardPage } from './pages/AdminDashboardPage';
+import { AdminDiscoveryPage } from './pages/AdminDiscoveryPage';
 import { AdminMonetizationPage } from './pages/AdminMonetizationPage';
 import { AuthPage } from './pages/AuthPage';
+import { BookVaultPage } from './pages/BookVaultPage';
 import { CheckoutPage } from './pages/CheckoutPage';
+import { CollectionsPage } from './pages/CollectionsPage';
 import { CommunityPage } from './pages/CommunityPage';
 import { DiscoverPage } from './pages/DiscoverPage';
 import { ExplorePage } from './pages/ExplorePage';
@@ -13,7 +18,12 @@ import { OnboardingPage } from './pages/OnboardingPage';
 import { PublishWorkspacePage } from './pages/PublishWorkspacePage';
 import { ReadingListPage } from './pages/ReadingListPage';
 import { ReadingPage } from './pages/ReadingPage';
+import { VaultCampaignDetailPage } from './pages/VaultCampaignDetailPage';
+import { VaultCheckoutPage } from './pages/VaultCheckoutPage';
+import { WalletPage } from './pages/WalletPage';
+import { WalletTopupCheckoutPage } from './pages/WalletTopupCheckoutPage';
 import { WriterAnalyticsPage } from './pages/WriterAnalyticsPage';
+import { WriterBookVaultPage } from './pages/WriterBookVaultPage';
 import { WriterBooksPage } from './pages/WriterBooksPage';
 import { WriterDraftsPage } from './pages/WriterDraftsPage';
 import { WriterEarningsPage } from './pages/WriterEarningsPage';
@@ -57,10 +67,36 @@ function PlatformRouter() {
       return <WriterAnalyticsPage publicationId={route.param} />;
     case 'writer-earnings':
       return <WriterEarningsPage />;
+    case 'writer-vault':
+      return <WriterBookVaultPage />;
+    case 'vault':
+      return route.param ? (
+        <VaultCampaignDetailPage slugOrId={route.param} />
+      ) : (
+        <BookVaultPage />
+      );
+    case 'vault-checkout':
+      return <VaultCheckoutPage txRef={route.param} />;
     case 'checkout':
       return <CheckoutPage txRef={route.param} />;
+    case 'wallet':
+      return <WalletPage />;
+    case 'wallet-checkout':
+      return <WalletTopupCheckoutPage txRef={route.param} />;
+    case 'collections':
+      return <CollectionsPage />;
+    case 'collection':
+      return <CollectionsPage slug={route.param} />;
+    case 'admin':
+      return <AdminDashboardPage initialView="overview" />;
+    case 'admin-users':
+      return <AdminDashboardPage initialView="users" />;
     case 'admin-monetization':
       return <AdminMonetizationPage />;
+    case 'admin-vault':
+      return <AdminBookVaultPage />;
+    case 'admin-discovery':
+      return <AdminDiscoveryPage />;
     case 'notifications':
       return <NotificationsPage />;
     case 'profile':

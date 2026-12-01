@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Coins,
   CreditCard,
+  Download,
   Info,
   Landmark,
   ShieldCheck,
@@ -13,6 +14,7 @@ import {
 import { AppShell } from '../components/AppShell';
 import { usePlatform } from '../context/PlatformContext';
 import { apiRequest } from '../lib/api';
+import { downloadCsv } from '../lib/csv';
 import {
   formatMoneyMinor,
   WriterEarningsDashboardData,
@@ -307,25 +309,43 @@ export function WriterEarningsPage() {
           data && (
             <>
               {/* Commission & Settlement Policy Notice */}
-              <div className="p-4 rounded-lg bg-elevated/70 border border-hairline flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                <div className="flex items-start gap-2.5 text-secondary">
-                  <Info className="w-4 h-4 text-deep-teal dark:text-fresh-mint shrink-0 mt-0.5" />
-                  <span>
-                    Active split:{' '}
-                    <strong className="text-ink">
-                      {(data.activeCommission.platformCommissionBps / 100).toFixed(1)}% platform
-                      commission
-                    </strong>{' '}
-                    + payment processor fees ·{' '}
-                    <strong className="text-ink">
-                      {data.activeCommission.settlementHoldDays}-day clearing hold
-                    </strong>{' '}
-                    before withdrawal eligibility.
+              <div className="p-4 rounded-lg bg-elevated/70 border border-hairline space-y-2 text-xs">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-start gap-2.5 text-secondary">
+                    <Info className="w-4 h-4 text-deep-teal dark:text-fresh-mint shrink-0 mt-0.5" />
+                    <span>
+                      Active revenue share:{' '}
+                      <strong className="text-ink">
+                        {(data.activeCommission.writerRevenueShareBps / 100).toFixed(1)}% writer share
+                      </strong>{' '}
+                      ·{' '}
+                      <strong className="text-ink">
+                        {(data.activeCommission.platformCommissionBps / 100).toFixed(1)}% platform
+                        commission
+                      </strong>{' '}
+                      · Processing fee allocation:{' '}
+                      <strong className="text-ink capitalize">
+                        {data.activeCommission.processingFeeAllocation}
+                      </strong>{' '}
+                      ·{' '}
+                      <strong className="text-ink">
+                        {data.activeCommission.settlementHoldDays}-day clearing hold
+                      </strong>
+                      .
+                    </span>
+                  </div>
+                  <span className="font-mono text-[11px] text-muted shrink-0">
+                    {paidCatalogCount} paid {paidCatalogCount === 1 ? 'edition' : 'editions'} live
                   </span>
                 </div>
-                <span className="font-mono text-[11px] text-muted shrink-0">
-                  {paidCatalogCount} paid {paidCatalogCount === 1 ? 'edition' : 'editions'} live
-                </span>
+                <p className="text-[11px] text-muted leading-relaxed pl-6">
+                  Writers earn monetary currency (not Book Tokens) when readers unlock paid works
+                  with eligible tokens. <strong>Pending</strong> earnings are within the clearing
+                  window, <strong>Available</strong> earnings are eligible for withdrawal requests,
+                  and <strong>Withdrawn</strong> reflects completed settlements. Ledger balances are
+                  internal platform records and do not represent money already held in your personal
+                  bank account.
+                </p>
               </div>
 
               {/* TAB 1: REVENUE OVERVIEW */}
@@ -446,8 +466,9 @@ export function WriterEarningsPage() {
                         <table className="w-full text-left text-xs">
                           <thead className="bg-elevated border-b border-hairline text-muted">
                             <tr>
-                              <th className="py-3 px-4 font-semibold">Publication</th>
-                              <th className="py-3 px-3 font-semibold text-right">Sales</th>
+                              <th className="py-3 px-4 font-semibold">Publication / Chapter</th>
+                              <th className="py-3 px-3 font-semibold text-right">Unlocks</th>
+                              <th className="py-3 px-3 font-semibold text-right">Tokens Spent</th>
                               <th className="py-3 px-3 font-semibold text-right">Gross</th>
                               <th className="py-3 px-3 font-semibold text-right">Commission</th>
                               <th className="py-3 px-3 font-semibold text-right">Fees</th>
@@ -467,6 +488,9 @@ export function WriterEarningsPage() {
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono tabular-nums text-ink">
                                   {row.salesCount}
+                                </td>
+                                <td className="py-3 px-3 text-right font-mono tabular-nums text-secondary">
+                                  {row.tokensSpent > 0 ? `${row.tokensSpent}T` : '—'}
                                 </td>
                                 <td className="py-3 px-3 text-right font-mono tabular-nums text-secondary">
                                   {formatMoneyMinor(row.grossRevenueMinor, row.currency, row.minorUnits)}
@@ -493,6 +517,55 @@ export function WriterEarningsPage() {
               {/* TAB 2: DETAILED FINANCIAL LEDGER */}
               {tab === 'ledger' && (
                 <section className="space-y-4">
+                  {data.ledger.length > 0 && (
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs text-muted">
+                        Showing {data.ledger.length} ledger{' '}
+                        {data.ledger.length === 1 ? 'entry' : 'entries'} across your currencies.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          downloadCsv(
+                            `future-garden-writer-ledger-${dateRange}.csv`,
+                            [
+                              'Date',
+                              'Entry Type',
+                              'Publication',
+                              'Tx Ref',
+                              'Currency',
+                              'Gross',
+                              'Platform Commission',
+                              'Processing Fee',
+                              'Tax',
+                              'Net Impact',
+                              'Availability',
+                              'Environment',
+                            ],
+                            data.ledger.map((item) => [
+                              item.createdAt,
+                              item.entryType,
+                              item.publicationTitle,
+                              item.txRef ?? '',
+                              item.currency,
+                              formatMoneyMinor(item.grossAmountMinor, item.currency, item.minorUnits),
+                              formatMoneyMinor(item.platformCommissionMinor, item.currency, item.minorUnits),
+                              formatMoneyMinor(item.processingFeeMinor, item.currency, item.minorUnits),
+                              formatMoneyMinor(item.taxAmountMinor, item.currency, item.minorUnits),
+                              formatMoneyMinor(item.netAmountMinor, item.currency, item.minorUnits),
+                              item.availabilityStatus,
+                              item.isTest ? 'test' : 'live',
+                            ]),
+                          );
+                          showToast('Earnings ledger exported to CSV');
+                        }}
+                        className="px-3 py-1.5 rounded-md border border-hairline bg-card text-xs font-medium text-ink hover:bg-subtle inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Export CSV</span>
+                      </button>
+                    </div>
+                  )}
                   {data.ledger.length === 0 ? (
                     <div className="p-10 rounded-lg bg-card border border-hairline text-center text-sm text-secondary">
                       No financial ledger entries match the current filters.
@@ -523,6 +596,18 @@ export function WriterEarningsPage() {
                                       <span className="font-mono">{item.txRef}</span>
                                     </>
                                   )}
+                                  {(item.tokensSpent ?? 0) > 0 && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="font-mono text-secondary">
+                                        {item.tokensSpent}T ({item.purchasedTokensSpent ?? 0} purch
+                                        {(item.promoTokensSpent ?? 0) > 0
+                                          ? `, ${item.promoTokensSpent} promo`
+                                          : ''}
+                                        )
+                                      </span>
+                                    </>
+                                  )}
                                   {item.isTest && (
                                     <span className="px-1.5 py-0.5 rounded bg-elevated font-mono text-[10px] text-violet-ink">
                                       test
@@ -531,7 +616,7 @@ export function WriterEarningsPage() {
                                 </div>
                               </td>
                               <td className="py-3 px-3 capitalize text-secondary whitespace-nowrap">
-                                {item.entryType.replace('_', ' ')}
+                                {item.entryType.replace(/_/g, ' ')}
                               </td>
                               <td className="py-3 px-3 text-right font-mono tabular-nums text-secondary whitespace-nowrap">
                                 {formatMoneyMinor(item.grossAmountMinor, item.currency, item.minorUnits)}
@@ -638,8 +723,13 @@ export function WriterEarningsPage() {
                               className="w-full px-3 py-2 rounded-md bg-canvas border border-hairline text-xs text-ink"
                             >
                               {data.markets.map((m) => (
-                                <option key={m.countryCode} value={m.countryCode}>
+                                <option
+                                  key={m.countryCode}
+                                  value={m.countryCode}
+                                  disabled={!m.payoutsEnabled}
+                                >
                                   {m.countryName} ({m.currency})
+                                  {!m.payoutsEnabled ? ' — Payouts pending provider' : ''}
                                 </option>
                               ))}
                             </select>
@@ -674,7 +764,7 @@ export function WriterEarningsPage() {
                             required
                             value={accountHolderName}
                             onChange={(e) => setAccountHolderName(e.target.value)}
-                            placeholder="Full name matching bank or mobile wallet"
+                            placeholder="Full name matching bank or mobile money account"
                             className="w-full px-3 py-2 rounded-md bg-canvas border border-hairline text-xs text-ink"
                           />
                         </div>

@@ -1,0 +1,982 @@
+# MYPAGEWRIGHT — IMPLEMENTATION PROMPT 1
+## Core Application, Publishing Architecture, User Experience and Discovery
+
+### PROJECT OBJECTIVE
+
+Implement the first phase of improvements to the existing Mypagewright application.
+
+This phase focuses on the application's identity, user experience, account structure, onboarding, publishing system, books and chapters, search, discovery, analytics, notifications, localization foundations and access control.
+
+**This is an implementation task, not a design exercise.**
+
+You must work on the existing application, inspect its current codebase and data structure, identify existing problems, and implement the requested changes in the actual product.
+
+Do not create a separate demonstration application, marketing prototype, static mockup or collection of disconnected screens.
+
+Do not simply describe what should be done. Make the changes.
+
+---
+
+# PART 1: INSPECT THE EXISTING APPLICATION FIRST
+
+Before modifying anything:
+
+1. Inspect the entire existing application and understand its architecture.
+2. Identify the frontend framework, backend services, database structure, authentication system, storage, routing and existing integrations.
+3. Inspect existing user accounts, profiles, publications, books, chapters, drafts, comments, collections, reading lists, followers, notifications and analytics.
+4. Identify existing features that work correctly and must be preserved.
+5. Identify incomplete features, broken functionality, duplicate implementations and inconsistencies.
+6. Identify where previous requested changes may have been implemented incorrectly or only partially.
+7. Determine which changes require database migrations, backend changes, security rules or frontend changes.
+8. Check whether the current data model can support the requested publishing structure without creating duplicate or disconnected records.
+
+Do not assume that an existing screen means its functionality works.
+
+Do not replace existing functionality with hardcoded data.
+
+Do not delete real user data or existing working features simply to make implementation easier.
+
+If the current architecture cannot support a requirement, fix the underlying architecture rather than building a superficial workaround.
+
+### Data preservation
+
+Preserve:
+
+- Genuine user accounts and authentication records.
+- Existing user profiles.
+- Genuine publications and writing drafts.
+- Existing books and chapters.
+- Existing comments and engagement.
+- Genuine collections and reading lists.
+- Existing reading progress and library records.
+- Genuine followers and following relationships.
+- Existing legitimate notifications and user preferences.
+- Existing user-generated content and associated records.
+
+Where data migration is necessary, use a safe migration strategy. Preserve record IDs and relationships wherever possible. Avoid destructive migrations.
+
+---
+
+# PART 2: APPLICATION IDENTITY
+
+The application's name is now **Mypagewright**.
+
+Replace the previous application name, Future Garden, throughout the actual application.
+
+Update:
+
+- Application wordmark and branding.
+- Navigation.
+- Page titles.
+- Onboarding.
+- Login and registration screens.
+- User-facing messages.
+- Notifications.
+- Empty states.
+- Metadata.
+- Browser titles.
+- Application manifest references where applicable.
+- Any other user-facing references.
+
+Do not leave the old name in user-facing areas.
+
+Do not confuse the product with a separate marketing or investor presentation prototype.
+
+### Visual direction
+
+Retain the established visual direction.
+
+Primary colors:
+
+- Deep Teal: #183B35
+- Fresh Mint: #B8F0C8
+- Digital Violet: #A58AF2
+- Apricot: #FFB45F
+- Cloud: #F5F3E9
+
+Supporting colors:
+
+- Pale Mint: #E1F8E8
+- Soft Lavender: #D8CCFF
+- Light Apricot: #FFE0C2
+- Sage Mist: #D6E7DF
+- Forest Teal: #355C52
+- Charcoal: #292D2B
+
+Color usage:
+
+- Cloud should provide a comfortable reading surface.
+- Deep Teal should anchor navigation and important interface elements.
+- Fresh Mint should be a recognizable brand accent.
+- Violet and Apricot should provide supporting accents.
+- Dark mode should use the deep teal visual direction with accessible text contrast.
+
+### Design principles
+
+The application should feel like a modern social reading and publishing platform.
+
+It should not resemble:
+
+- A generic blue-and-white SaaS dashboard.
+- A traditional online bookstore.
+- A corporate administration system.
+- A stereotypical African-themed design.
+- An overly decorative social media template.
+
+Avoid unnecessary gradients, excessive cards, clutter, oversized rounded containers and decorative elements that interfere with reading.
+
+Use modern, readable typography for the interface and an appropriate editorial typeface for publication titles and reading experiences.
+
+Make the experience responsive across desktop, tablet and mobile.
+
+---
+
+# PART 3: ONE ACCOUNT, TWO WORKSPACES
+
+Mypagewright must support one account with two connected experiences:
+
+1. Reader workspace.
+2. Writer workspace.
+
+Users must not need separate accounts to read and publish.
+
+### Reading/Writing switcher
+
+Implement a visible Reading/Writing switcher.
+
+- Reading takes the user to their reader experience.
+- Writing takes the user to their writer workspace.
+- Switching must not log the user out.
+- Switching must not create a new account.
+- Switching must preserve relevant navigation and session state.
+- Users with writing permissions must retain access to reader functionality.
+
+A writer should be able to discover books, read chapters, follow other writers, join communities and use the reader's library without switching accounts.
+
+### Reader workspace
+
+Organize the reader experience around:
+
+- Discover
+- Following
+- Explore
+- Search
+- Library
+- Community
+- Notifications
+- Profile
+- Wallet
+
+The wallet is part of the existing product architecture. In this phase, preserve its existing functionality and prepare the account/currency data needed for the financial implementation in Prompt 2. Do not invent new payment flows in this phase.
+
+### Writer workspace
+
+Organize the writer experience around:
+
+- Overview
+- My Publications
+- Drafts
+- Books and Chapters
+- Publishing Workspace
+- Analytics
+- Earnings
+- Profile
+- Book Vault
+
+The writer workspace should feel like a creative publishing environment.
+
+Do not make it unnecessarily corporate or clutter it with administrative information.
+
+### Shared account information
+
+Maintain one shared profile containing:
+
+- Username.
+- Display name.
+- Profile picture.
+- Biography.
+- Followers.
+- Following.
+- Publications.
+- Relevant public profile information.
+- Account settings.
+- Privacy settings.
+- Notification preferences.
+
+Changes to shared profile information should reflect consistently across both workspaces.
+
+---
+
+# PART 4: IMMERSIVE ONBOARDING
+
+The current onboarding experience needs to be improved.
+
+Replace the ordinary form-heavy experience with an interactive, guided onboarding journey.
+
+The experience should welcome new users and help them establish their reading and writing preferences.
+
+### Onboarding sequence
+
+Implement a guided flow that includes:
+
+**1. Welcome**
+
+Introduce Mypagewright and briefly explain what users can do on the platform.
+
+**2. Account profile**
+
+Allow users to:
+
+- Add a profile picture.
+- Choose a username.
+- Set their display name.
+- Add a short biography where appropriate.
+
+**3. Country and currency**
+
+Capture the user's country and preferred display currency.
+
+Initial launch markets:
+
+- Nigeria: NGN.
+- Ghana: GHS.
+- Kenya: KES.
+- Rwanda: RWF.
+
+Use the selected country to establish the user's localization preferences. Users must be able to edit these preferences later.
+
+Do not assume that every user is Nigerian.
+
+**4. Reading interests**
+
+Allow users to select genres, topics and reading interests.
+
+**5. Discover writers**
+
+Recommend relevant writers and allow users to follow them.
+
+**6. Publications and communities**
+
+Recommend relevant books, publications and communities based on selected interests.
+
+Only recommend genuine available content and accounts. Do not generate fake profiles to fill this section.
+
+**7. Reading and writing preference**
+
+Ask users whether their primary interest is:
+
+- Reading.
+- Writing.
+- Both.
+
+This should guide their initial experience without permanently restricting access to either workspace.
+
+**8. Workspace introduction**
+
+Briefly explain the Reading and Writing experiences and how users can switch between them.
+
+**9. Personalized landing page**
+
+Take users to an appropriate landing page based on their interests and choices.
+
+### Onboarding behavior
+
+- Include a visible progress indicator.
+- Use smooth transitions.
+- Keep the experience interactive and welcoming.
+- Avoid making every step look like a registration form.
+- Allow optional steps to be skipped.
+- Save progress automatically.
+- Allow users to resume incomplete onboarding.
+- Do not force completed users to repeat onboarding.
+- Store onboarding completion status against the user's account.
+- Handle returning users appropriately.
+
+The onboarding should be engaging without adding unnecessary gamification or unrelated features.
+
+---
+
+# PART 5: FIX THE PUBLISHING DATA MODEL
+
+This is one of the most important changes in this phase.
+
+**Books must be parent publications. Chapters must be children of books.**
+
+The existing application currently has a problem where a book and its chapter can appear as separate publications.
+
+Correct the underlying data model and every affected workflow.
+
+### Required relationship
+
+A book is the parent record.
+
+Its chapters are child records connected to that book through a proper parent-child relationship.
+
+For example:
+
+Book: One Call
+
+- Chapter 1
+- Chapter 2
+- Chapter 3
+- Chapter 4
+
+These are not four independent publications.
+
+They are one book containing four chapters.
+
+### Book creation
+
+When a writer creates a book, allow them to establish its central information:
+
+- Title.
+- Cover image.
+- Description.
+- Genre.
+- Relevant tags and topics.
+- Language.
+- Publication visibility.
+- Pricing configuration where supported by the existing product.
+- Other relevant book metadata.
+
+The book must have one central publication record and one central public page.
+
+### Chapter creation
+
+A writer should create chapters from inside an existing book.
+
+The chapter creation flow must:
+
+- Identify the parent book.
+- Save the chapter as a child of that book.
+- Preserve its chapter number or ordering position.
+- Store its title and content.
+- Allow chapter-specific metadata where appropriate.
+- Preserve its publication status.
+- Keep its relationship to the parent book.
+
+Creating a chapter must never create a new standalone book, publication project or unrelated draft.
+
+### Book management
+
+Writers must be able to:
+
+- Open a book and manage its chapters.
+- Add new chapters.
+- Edit existing chapters.
+- Save chapters as drafts.
+- Publish individual chapters.
+- Unpublish chapters.
+- Reorder chapters.
+- Archive eligible chapters.
+- Update the book's central information.
+- View chapter statuses.
+- See the overall publication status of the book.
+
+A writer should manage the book once, not manage every chapter as a separate book or project.
+
+### Draft management
+
+The Drafts area should display books as parent entries.
+
+Example:
+
+One Call — Draft
+
+- Chapter 1 — Published
+- Chapter 2 — Draft
+- Chapter 3 — Scheduled, if scheduling is supported
+
+Do not display each chapter as an independent book or standalone draft project.
+
+Make it clear which chapters have been published and which remain unpublished.
+
+### Public book page
+
+The public book page must:
+
+- Display the book's title and cover.
+- Display the writer's information.
+- Display the description and relevant metadata.
+- List published chapters in reading order.
+- Allow readers to open individual chapters.
+- Keep unpublished chapters private.
+- Display appropriate book-level engagement.
+- Provide appropriate follow, save and library actions.
+
+A book should remain discoverable even when only one chapter has been published.
+
+### Chapter URLs
+
+Individual chapters may have their own reading URLs.
+
+However, their canonical publication relationship must remain with the parent book.
+
+Opening a chapter should preserve the connection to its parent book and allow readers to navigate back to the book page.
+
+### Existing data migration: One Call
+
+Repair the existing records:
+
+- One Call currently appears as a draft series with zero views.
+- Chapter 1 currently appears as a separately published chapter with six views.
+- Chapter 1 belongs to One Call.
+
+Correct the parent-child relationship.
+
+Preserve the chapter content, publication status, existing views and associated engagement.
+
+Ensure that One Call becomes the correct parent publication and its analytics reflect the chapter's existing activity.
+
+Do not delete and recreate the records if doing so would lose historical data.
+
+### Remove redundant publication classifications
+
+If Series is simply another way of representing a book with chapters, remove the redundant Series classification.
+
+Use the proper book and chapter relationship instead.
+
+Do not leave duplicate classifications that create inconsistent publishing behavior.
+
+---
+
+# PART 6: SEARCH AND DISCOVERY
+
+Search must help users find both publications and writers.
+
+It must not depend on finding a writer's profile before a reader can find their book.
+
+### Search categories
+
+Use these primary search tabs:
+
+- All
+- Publications
+- Writers
+- Collections
+- Reading Lists
+
+Remove Chapters as an independent global search category.
+
+Remove the separate Series category if it duplicates the book structure.
+
+### Searchable information
+
+Search should support:
+
+- Publication titles.
+- Writer display names.
+- Usernames.
+- Genres.
+- Topics.
+- Tags.
+- Keywords.
+- Collections.
+- Public reading lists.
+
+### Publication search
+
+Publications should include eligible standalone formats such as:
+
+- Books and stories.
+- Essays.
+- Articles.
+- Blog posts.
+- Poetry.
+- Other supported standalone publication formats.
+
+Books should appear as parent publications.
+
+Chapters should be accessed through their parent books, not displayed as independent global publication results.
+
+If chapter text search is supported, it should direct the reader to the relevant chapter within its book.
+
+### Search filters
+
+Where supported by the actual data, provide filters for:
+
+- Publication format.
+- Genre.
+- Language.
+- Pricing.
+- Topics.
+- Tags.
+
+Provide relevant sorting options without displaying fabricated ratings or performance metrics.
+
+### Search result behavior
+
+- Clicking a book result must open the correct book page.
+- Clicking a writer result must open the correct profile.
+- Clicking a collection must open that collection.
+- Clicking a reading list must open that reading list.
+- Results must respect publication visibility and access permissions.
+- Unpublished drafts and private content must never appear in public search.
+- Search results must not contain duplicate parent publications caused by their chapters.
+
+---
+
+# PART 7: DISCOVERY EXPERIENCE
+
+Improve discovery so readers can find relevant publications and new writers.
+
+Organize discovery around useful content rather than filling the interface with fabricated activity.
+
+Where appropriate, provide sections for:
+
+- Recommended publications.
+- New publications.
+- Recently published chapters.
+- Writers to discover.
+- Popular publications.
+- Relevant genres and topics.
+- Collections.
+- Reading lists.
+- Publications from writers the user follows.
+
+Recommendations must be based on genuine content and available data.
+
+Do not invent trending content, ratings, follower counts or engagement statistics.
+
+Do not make a new writer invisible simply because they have fewer followers.
+
+Give new publications and emerging writers appropriate opportunities to be discovered.
+
+Use clear empty states where the platform does not yet have enough content to populate a section.
+
+---
+
+# PART 8: REMOVE FICTIONAL AND AI-GENERATED SAMPLE CONTENT
+
+The existing application contains AI-generated sample users and other fictional content.
+
+Remove fabricated public-facing data, including:
+
+- Fictional user accounts and profiles.
+- Fake writers.
+- Fake readers.
+- Fictional books.
+- Fictional chapters.
+- Fake essays and articles.
+- Fake posts and discussions.
+- Fake comments.
+- Fake reviews.
+- Fake ratings.
+- Artificial followers and following relationships.
+- Fabricated engagement activity.
+- Fake collections and reading lists.
+
+### Important preservation rules
+
+Do not remove:
+
+- Genuine registered users.
+- The owner's real account.
+- Genuine user-generated publications.
+- Legitimate user-generated comments and interactions.
+- Real test submissions needed to verify workflows.
+- Existing Book Vault test campaigns.
+- Real financial or account records.
+
+If sample fixtures are necessary for development, isolate them in development environments.
+
+They must not appear as real public users or publications.
+
+### Empty states
+
+Replace removed sample content with useful empty states.
+
+Examples:
+
+- No publications yet.
+- No writers to display.
+- No collections available.
+- No reading activity yet.
+- No search results.
+
+Provide helpful actions where appropriate, such as discovering writers, publishing a first work or creating a reading list.
+
+Do not replace removed fictional content with another batch of fabricated content.
+
+---
+
+# PART 9: ANALYTICS AND PUBLISHING PERFORMANCE
+
+The analytics system must respect the book-and-chapter relationship.
+
+### Book-level analytics
+
+A book's analytics should aggregate relevant activity across its published chapters.
+
+Include, where supported:
+
+- Total views.
+- Appreciations or likes.
+- Comments.
+- Saves or bookmarks.
+- Other relevant reader engagement.
+
+### Chapter-level analytics
+
+Writers must also be able to inspect the performance of individual chapters.
+
+For example:
+
+One Call
+
+- Total book views.
+- Total book engagement.
+- Chapter 1 views and engagement.
+- Chapter 2 views and engagement.
+- Chapter 3 views and engagement.
+
+### Counting rules
+
+- Aggregate chapter activity into the parent book.
+- Do not double-count views.
+- Do not count the same event multiple times.
+- Keep individual chapter metrics available.
+- Ensure that chapters are not treated as independent publication formats in analytics.
+- Do not show zero book views when its chapters have recorded views.
+
+### Repair existing analytics
+
+Use the existing One Call and Chapter 1 records to verify that the relationship works.
+
+The existing six chapter views must be preserved and reflected appropriately in the parent book's analytics.
+
+Do not fabricate additional views or engagement to make the numbers appear larger.
+
+---
+
+# PART 10: BOOK FOLLOWING AND NEW CHAPTER NOTIFICATIONS
+
+Readers should be able to follow a specific book independently of following its writer.
+
+### Book following
+
+- Add a follow/unfollow action on public book pages.
+- Store book-following relationships against reader accounts.
+- Allow readers to see books they follow.
+- Keep book following separate from writer following.
+- Preserve the existing writer follow functionality.
+
+### New chapter notifications
+
+When a writer publishes a meaningful new chapter:
+
+- Notify readers following that book.
+- Create an in-app notification.
+- Identify the book and new chapter.
+- Link directly to the new chapter.
+- Where push notification infrastructure is available, prepare the relevant integration for the PWA implementation in Prompt 2.
+
+### Notification rules
+
+Do not send duplicate notifications when:
+
+- A writer edits an existing chapter.
+- A writer saves a draft.
+- A writer makes a minor formatting change.
+- A chapter is republished without a meaningful new release.
+
+Notifications must be stored against the appropriate user accounts.
+
+Readers must be able to:
+
+- View notifications.
+- Mark notifications as read.
+- Access the relevant chapter.
+- Manage notification preferences.
+- Unfollow books.
+
+Respect notification preferences and permissions.
+
+---
+
+# PART 11: COUNTRY AND CURRENCY LOCALIZATION FOUNDATIONS
+
+The initial launch markets are:
+
+- Nigeria.
+- Ghana.
+- Kenya.
+- Rwanda.
+
+Prepare the application so localization works consistently throughout the product.
+
+### Country and currency settings
+
+Capture the user's country and preferred display currency during onboarding.
+
+Allow users to change their preferences later through account settings.
+
+Initial currency mappings:
+
+| Country | Currency | Code |
+|---|---|---|
+| Nigeria | Nigerian Naira | NGN |
+| Ghana | Ghanaian Cedi | GHS |
+| Kenya | Kenyan Shilling | KES |
+| Rwanda | Rwandan Franc | RWF |
+
+### Requirements
+
+- Store country and preferred currency as account preferences.
+- Do not assume all users use NGN.
+- Use the user's selected currency for appropriate monetary displays.
+- Build reusable localization and currency-formatting utilities.
+- Avoid hardcoding the Naira symbol throughout the application.
+- Keep country, currency and transaction information separate.
+- Prepare the application to support different local currencies in wallet and financial features.
+
+### Scope boundary
+
+The complete wallet, token, payment and earnings implementation belongs to Prompt 2.
+
+In this phase, implement the country and currency preference foundations without inventing payment logic or changing historical financial records.
+
+Book Token prices must ultimately remain denominated in Book Tokens, not local fiat currency. Do not convert content token prices into local currency in the interface.
+
+---
+
+# PART 12: ROLE-BASED ACCESS CONTROL AND ADMIN SECURITY
+
+The application currently has an issue where ordinary users may be able to see admin interfaces.
+
+Fix the underlying authorization system.
+
+### Account roles
+
+Support appropriate roles:
+
+- Reader.
+- Writer.
+- Administrator.
+- Super Administrator, where needed.
+
+A Reader or Writer role must never automatically grant administrative permissions.
+
+### Admin interface access
+
+- Only authorized administrators should see admin navigation.
+- Ordinary users must not see the Admin Dashboard.
+- Ordinary users must not see Super Admin navigation.
+- Admin routes must be protected.
+- Admin APIs must be protected.
+- Database access policies must enforce appropriate permissions.
+- Directly entering an admin URL must not grant access.
+- Calling an admin endpoint without authorization must fail.
+- Users must not be able to assign themselves admin roles.
+
+Hiding an admin button is not sufficient security.
+
+### Initial administrator
+
+Preserve the legitimate platform owner/admin account.
+
+Inspect the existing role assignment and authentication configuration before making changes.
+
+Do not create public administrator registration.
+
+Do not accidentally remove the existing owner's administrative access.
+
+### Admin interface
+
+Preserve legitimate administrative functionality and ensure it is accessible only to authorized administrators.
+
+The more extensive administration and moderation tools will be implemented in Prompt 2.
+
+### Audit and testing
+
+Where appropriate, record sensitive role and permission changes.
+
+Test the application using separate accounts:
+
+1. Ordinary Reader.
+2. Writer.
+3. Authorized Administrator.
+
+Verify that each account can only access the functions permitted by its role.
+
+---
+
+# PART 13: GENERAL IMPLEMENTATION REQUIREMENTS
+
+These requirements apply to every feature in this prompt.
+
+### Actual functionality
+
+Do not create buttons that do nothing.
+
+Do not build screens that only look functional.
+
+Every implemented interaction must work with the actual application data and backend.
+
+Examples:
+
+- Following a book must create a persistent relationship.
+- Creating a chapter must create a child record.
+- Publishing a chapter must update its actual publication status.
+- Editing a profile must persist the changes.
+- Search must query real available content.
+- Notifications must be stored and delivered according to the relevant rules.
+- Analytics must use actual recorded activity.
+
+### Database integrity
+
+- Use appropriate database relationships.
+- Avoid duplicate records.
+- Preserve existing IDs where possible.
+- Maintain data consistency.
+- Use safe migrations.
+- Prevent orphaned chapters.
+- Enforce publication visibility and ownership rules.
+- Ensure a writer cannot edit another writer's private publications without authorization.
+
+### Security
+
+- Validate permissions on the backend.
+- Validate user input.
+- Protect private content.
+- Protect account information.
+- Avoid exposing sensitive database information.
+- Avoid trusting frontend role values.
+- Use the application's established secure authentication mechanisms.
+
+### Performance
+
+- Avoid unnecessary repeated database queries.
+- Optimize search and publication loading.
+- Paginate large result sets where appropriate.
+- Optimize images.
+- Avoid loading every chapter or publication at once.
+- Maintain responsive behavior on slower connections and mobile devices.
+
+### Interface consistency
+
+- Keep navigation consistent.
+- Use reusable components where appropriate.
+- Ensure mobile layouts are usable.
+- Ensure buttons, menus, forms and dialogs work.
+- Include loading, error, success and empty states.
+- Use clear and concise language.
+- Avoid unnecessarily long explanations in the interface.
+
+---
+
+# PART 14: TESTING AND ACCEPTANCE CRITERIA
+
+Do not finish implementation merely because the code has been modified.
+
+Test the actual application.
+
+### Identity and design
+
+- [ ] Mypagewright appears consistently throughout the application.
+- [ ] No user-facing Future Garden references remain.
+- [ ] Established colors and visual direction are applied consistently.
+- [ ] Mobile, tablet and desktop layouts work.
+- [ ] Dark mode is coherent and readable.
+
+### Accounts and onboarding
+
+- [ ] A new user can complete onboarding.
+- [ ] Users can skip optional steps.
+- [ ] Onboarding progress persists.
+- [ ] Returning users do not repeat completed onboarding.
+- [ ] Country and currency preferences are stored.
+- [ ] Reader and Writer workspaces work under one account.
+- [ ] Workspace switching does not log users out.
+
+### Publishing
+
+- [ ] A writer can create a book.
+- [ ] A writer can create chapters inside that book.
+- [ ] Chapters are saved as child records.
+- [ ] A chapter cannot accidentally become an unrelated standalone project.
+- [ ] Writers can edit and reorder chapters.
+- [ ] Writers can publish and unpublish individual chapters.
+- [ ] Drafts display books and their nested chapters correctly.
+- [ ] Public book pages display published chapters in order.
+- [ ] Unpublished chapters remain private.
+- [ ] Existing One Call and Chapter 1 records are correctly linked.
+- [ ] Existing content and six chapter views are preserved.
+
+### Search and discovery
+
+- [ ] Search finds publications by title.
+- [ ] Search finds writers by name and username.
+- [ ] Search filters work where supported.
+- [ ] Books appear as parent publications.
+- [ ] Chapters are not independent global results.
+- [ ] Search results open the correct pages.
+- [ ] Private and unpublished content is excluded.
+- [ ] No fabricated content or metrics appear.
+
+### Analytics and notifications
+
+- [ ] Book-level analytics aggregate chapter activity.
+- [ ] Individual chapter analytics remain available.
+- [ ] Views are not double-counted.
+- [ ] Book following works independently of writer following.
+- [ ] New chapter notifications are delivered to the appropriate followers.
+- [ ] Duplicate notifications are prevented.
+- [ ] Notification read status and preferences persist.
+
+### Security
+
+- [ ] Readers cannot access administrative functions.
+- [ ] Writers cannot access administrative functions without authorization.
+- [ ] Authorized administrators can access permitted admin areas.
+- [ ] Direct admin URL access is protected.
+- [ ] Backend authorization is enforced.
+- [ ] Users cannot elevate their own privileges.
+
+### Data preservation
+
+- [ ] Genuine accounts remain intact.
+- [ ] Genuine publications remain intact.
+- [ ] Existing drafts and chapter content remain intact.
+- [ ] Legitimate test data remains intact.
+- [ ] Fictional public-facing sample content has been removed.
+- [ ] No orphaned chapters or broken relationships remain.
+
+---
+
+# PART 15: FINAL IMPLEMENTATION REPORT
+
+After completing this phase, provide a clear report containing:
+
+1. What was inspected.
+2. What architectural problems were identified.
+3. What was implemented.
+4. What database changes and migrations were performed.
+5. What existing data was preserved.
+6. What fictional sample data was removed.
+7. Which features were successfully tested.
+8. Which tests passed.
+9. Which tests failed.
+10. What remains incomplete.
+11. What requires additional configuration or owner action.
+12. Any known issues that should be addressed in Prompt 2.
+
+Do not claim that something works if it has not been tested.
+
+Do not claim that a feature is complete because its screen exists.
+
+Do not conceal implementation failures.
+
+### FINAL INSTRUCTION
+
+Implement Prompt 1 against the existing Mypagewright application.
+
+Prioritize correct architecture, persistent data, working functionality, user experience and security over superficial visual changes.
+
+Preserve everything legitimate that already works.
+
+Do not implement the financial, payment, Book Vault administration, campaign deletion, paid Featured placement, Editor's Picks, Help & Feedback email or full PWA requirements in this phase. Those belong to Prompt 2.
+
+However, build Prompt 1 in a way that allows Prompt 2 to extend the same application without requiring another rebuild.
+
+**The expected result is a functioning, improved Mypagewright core application, not a prototype.**

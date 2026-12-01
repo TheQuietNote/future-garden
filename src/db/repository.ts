@@ -1,25 +1,33 @@
 import crypto from 'crypto';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
-import { DecodedIdToken } from 'firebase-admin/auth';
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import type { DecodedIdToken } from 'firebase-admin/auth';
 import { db } from './index.ts';
 import {
   bookCompilations,
   bookmarks,
+  collectionFollows,
   comments,
+  curatedCollections,
   follows,
   mediaAssets,
+  notificationPreferences,
   notifications,
   publicationLikes,
+  publicationReviews,
   publications,
+  readingListFollows,
   readingListItems,
   readingLists,
   readingProgress,
+  roleAuditLogs,
   users,
+  vaultCampaigns,
 } from './schema.ts';
-import {
+import { formatMoneyMinor, isAdminRole, normalizeUserRole } from '../types/domain.ts';
+import { isConfiguredAdminEmail, isConfiguredSuperAdminEmail } from '../middleware/auth.ts';
+import type {
   CoverTheme,
   CommunityPost,
-  formatMoneyMinor,
   NotificationItem,
   Publication,
   PublicationComment,
@@ -129,12 +137,22 @@ export async function hydratePublications(
   const pubIds = rows.map((r) => r.id);
   const authorUids = Array.from(new Set(rows.map((r) => r.authorUid)));
 
+  const bookIds = rows
+    .filter((r) => r.format === 'book' || r.format === 'series')
+    .map((r) => r.id);
+  const parentBookIds = Array.from(
+    new Set(rows.map((r) => r.parentBookId).filter((id): id is string => Boolean(id))),
+  );
+
   const [
     authorRows,
     likeCountRows,
     commentCountRows,
     bookmarkCountRows,
+    reviewAggRows,
     compilationRows,
+    chapterCountRows,
+    parentBookRows,
     viewerLikes,
     viewerBookmarks,
     viewerProgress,
@@ -157,9 +175,50 @@ export async function hydratePublications(
       .where(inArray(bookmarks.publicationId, pubIds))
       .groupBy(bookmarks.publicationId),
     db
+      .select({
+        pubId: publicationReviews.publicationId,
+        count: sql<number>`count(*)::int`,
+        avg: sql<number>`round(avg(${publicationReviews.rating})::numeric, 2)::float`,
+      })
+      .from(publicationReviews)
+      .where(
+        and(
+          inArray(publicationReviews.publicationId, pubIds),
+          eq(publicationReviews.status, 'published'),
+        ),
+      )
+      .groupBy(publicationReviews.publicationId),
+    db
       .select()
       .from(bookCompilations)
       .where(inArray(bookCompilations.bookId, pubIds)),
+    bookIds.length > 0
+      ? db
+          .select({
+            parentBookId: publications.parentBookId,
+            total: sql<number>`count(*)::int`,
+            published: sql<number>`count(*) filter (where ${publications.status} = 'published')::int`,
+          })
+          .from(publications)
+          .where(
+            and(
+              inArray(publications.parentBookId, bookIds),
+              eq(publications.format, 'chapter'),
+              ne(publications.status, 'archived'),
+            ),
+          )
+          .groupBy(publications.parentBookId)
+      : Promise.resolve([]),
+    parentBookIds.length > 0
+      ? db
+          .select({
+            id: publications.id,
+            title: publications.title,
+            slug: publications.slug,
+          })
+          .from(publications)
+          .where(inArray(publications.id, parentBookIds))
+      : Promise.resolve([]),
     viewerUid
       ? db
           .select({ pubId: publicationLikes.publicationId })
@@ -211,6 +270,18 @@ export async function hydratePublications(
   const likesMap = new Map(likeCountRows.map((r) => [r.pubId, r.count]));
   const commentsMap = new Map(commentCountRows.map((r) => [r.pubId, r.count]));
   const bookmarksMap = new Map(bookmarkCountRows.map((r) => [r.pubId, r.count]));
+  const reviewsMap = new Map(
+    reviewAggRows.map((r) => [r.pubId, { count: r.count, avg: Number(r.avg) }]),
+  );
+  const chapterCountsMap = new Map<string, { total: number; published: number }>();
+  for (const cc of chapterCountRows) {
+    if (cc.parentBookId) {
+      chapterCountsMap.set(cc.parentBookId, { total: cc.total, published: cc.published });
+    }
+  }
+  const parentBookMap = new Map(
+    parentBookRows.map((pb) => [pb.id, { title: pb.title, slug: pb.slug }]),
+  );
 
   const compiledMap = new Map<string, string[]>();
   compilationRows
@@ -226,22 +297,31 @@ export async function hydratePublications(
   const viewerProgressMap = new Map(viewerProgress.map((r) => [r.publicationId, r.percent]));
 
   return rows.map((r) => {
+    const normalizedFormat: PublicationFormat =
+      r.format === 'series'
+        ? 'book'
+        : ((VALID_FORMATS.has(r.format as PublicationFormat)
+            ? r.format
+            : 'essay') as PublicationFormat);
     const isPaid = r.accessTier === 'paid';
     const isAuthor = Boolean(viewerUid && viewerUid === r.authorUid);
     const purchasedAt = viewerEntitlements.get(r.id) ?? null;
     const hasAccess = !isPaid || isAuthor || Boolean(purchasedAt);
     const isLocked = isPaid && !hasAccess;
     const resolvedPriceLabel =
-      isPaid && r.priceMinor && r.priceMinor > 0 && r.currency
-        ? formatMoneyMinor(r.priceMinor, r.currency)
-        : r.priceLabel;
+      isPaid && r.tokenPrice && r.tokenPrice > 0
+        ? `${r.tokenPrice} Book Token${r.tokenPrice === 1 ? '' : 's'}`
+        : isPaid && r.priceMinor && r.priceMinor > 0 && r.currency
+          ? formatMoneyMinor(r.priceMinor, r.currency)
+          : r.priceLabel;
+    const reviewAgg = reviewsMap.get(r.id);
+    const chCounts = chapterCountsMap.get(r.id);
+    const parentInfo = r.parentBookId ? parentBookMap.get(r.parentBookId) : undefined;
 
     return {
       id: r.id,
       slug: r.slug,
-      format: (VALID_FORMATS.has(r.format as PublicationFormat)
-        ? r.format
-        : 'essay') as PublicationFormat,
+      format: normalizedFormat,
       status: (VALID_STATUSES.has(r.status as PublicationStatus)
         ? r.status
         : 'draft') as PublicationStatus,
@@ -251,6 +331,7 @@ export async function hydratePublications(
       priceLabel: resolvedPriceLabel,
       priceMinor: isPaid ? r.priceMinor : null,
       currency: isPaid ? r.currency : null,
+      tokenPrice: isPaid ? (r.tokenPrice ?? null) : null,
       freePreviewPercent: r.freePreviewPercent ?? 25,
       freePreviewText: isAuthor ? r.freePreviewText : null,
       hasAccess,
@@ -269,19 +350,35 @@ export async function hydratePublications(
       authorId: r.authorUid,
       author: authorMap.get(r.authorUid),
       parentBookId: r.parentBookId,
+      parentBookTitle: parentInfo?.title ?? null,
+      parentBookSlug: parentInfo?.slug ?? null,
       chapterNumber: r.chapterNumber,
+      publishedChaptersCount:
+        normalizedFormat === 'book' ? (chCounts?.published ?? 0) : undefined,
+      totalChaptersCount:
+        normalizedFormat === 'book' ? (chCounts?.total ?? 0) : undefined,
       compiledFromEssayIds: compiledMap.get(r.id) ?? [],
       genres: r.genres ?? [],
       tags: r.tags ?? [],
       readTimeMinutes: r.readTimeMinutes,
       wordCount: r.wordCount,
-      publishedAt: r.status === 'published' ? formatDateLabel(r.publishedAt ?? r.createdAt) : 'Draft',
+      publishedAt:
+        r.status === 'published'
+          ? formatDateLabel(r.publishedAt ?? r.createdAt)
+          : normalizedFormat === 'book' && (chCounts?.published ?? 0) > 0
+            ? formatDateLabel(r.updatedAt)
+            : 'Draft',
       updatedAt: formatDateLabel(r.updatedAt),
       likesCount: likesMap.get(r.id) ?? 0,
       commentsCount: commentsMap.get(r.id) ?? 0,
       bookmarksCount: bookmarksMap.get(r.id) ?? 0,
       viewsCount: r.viewsCount,
+      averageRating: reviewAgg && reviewAgg.count > 0 ? reviewAgg.avg : null,
+      reviewsCount: reviewAgg?.count ?? 0,
+      language: r.language || 'en',
       isLeadFeature: r.isLeadFeature,
+      isEditorPick: r.isEditorPick,
+      discoveryHidden: r.discoveryHidden,
       isLiked: viewerLikeSet.has(r.id),
       isBookmarked: viewerBookmarkSet.has(r.id),
       readingProgressPercent: viewerProgressMap.get(r.id),
@@ -302,16 +399,51 @@ export async function ensureUserFromAuth(decoded: DecodedIdToken): Promise<UserP
 
     const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     if (existing.length > 0) {
+      const currentRole = normalizeUserRole(existing[0].role);
+      let nextRole = currentRole;
+      if (emailVerified && isConfiguredSuperAdminEmail(email) && currentRole !== 'super_admin') {
+        nextRole = 'super_admin';
+      } else if (
+        emailVerified &&
+        isConfiguredAdminEmail(email) &&
+        currentRole !== 'admin' &&
+        currentRole !== 'super_admin'
+      ) {
+        nextRole = 'admin';
+      }
+
       const updated = await db
         .update(users)
         .set({
           email,
           emailVerified,
+          role: nextRole,
           updatedAt: new Date(),
         })
         .where(eq(users.uid, uid))
         .returning();
+
+      if (nextRole !== currentRole) {
+        await db
+          .insert(roleAuditLogs)
+          .values({
+            id: `ral-${crypto.randomUUID()}`,
+            targetUid: uid,
+            targetEmail: email,
+            previousRole: currentRole,
+            newRole: nextRole,
+            actorUid: uid,
+            actorEmail: email,
+            actorRole: 'system',
+            reason: 'Server-side environment administrator bootstrap on verified sign-in',
+          })
+          .catch(() => {});
+      }
+
       const { followers, following } = await getFollowCounts([uid]);
+      import('./walletRepository.ts')
+        .then(({ ensureUserWallet }) => ensureUserWallet(uid))
+        .catch(() => {});
       return mapUserRow(
         updated[0],
         uid,
@@ -331,6 +463,14 @@ export async function ensureUserFromAuth(decoded: DecodedIdToken): Promise<UserP
       candidateHandle = `${candidateHandle.slice(0, 18)}_${crypto.randomBytes(2).toString('hex')}`;
     }
 
+    // Ordinary registrations strictly start as 'reader'. Only server-side configured env emails with verified accounts bootstrap as admin/super_admin.
+    const initialRole =
+      emailVerified && isConfiguredSuperAdminEmail(email)
+        ? 'super_admin'
+        : emailVerified && isConfiguredAdminEmail(email)
+          ? 'admin'
+          : 'reader';
+
     const inserted = await db
       .insert(users)
       .values({
@@ -343,6 +483,7 @@ export async function ensureUserFromAuth(decoded: DecodedIdToken): Promise<UserP
         bio: '',
         genres: [],
         readingInterests: [],
+        role: initialRole,
         onboardingCompleted: false,
         onboardingStep: 1,
         onboardingIntent: null,
@@ -358,6 +499,30 @@ export async function ensureUserFromAuth(decoded: DecodedIdToken): Promise<UserP
         },
       })
       .returning();
+
+    if (initialRole === 'admin' || initialRole === 'super_admin') {
+      await db
+        .insert(roleAuditLogs)
+        .values({
+          id: `ral-${crypto.randomUUID()}`,
+          targetUid: uid,
+          targetEmail: email,
+          previousRole: 'reader',
+          newRole: initialRole,
+          actorUid: uid,
+          actorEmail: email,
+          actorRole: 'system',
+          reason: 'Initial environment-configured administrator bootstrap',
+        })
+        .catch(() => {});
+    }
+
+    try {
+      const { ensureUserWallet } = await import('./walletRepository.ts');
+      await ensureUserWallet(uid);
+    } catch (walletErr) {
+      console.error('Failed to auto-initialize reader wallet:', walletErr);
+    }
 
     const { followers, following } = await getFollowCounts([uid]);
     return mapUserRow(
@@ -392,7 +557,9 @@ export async function updateUserProfile(
     showReadingActivity?: boolean;
     showCommunityActivity?: boolean;
     showFollowersList?: boolean;
+    showPublicReviews?: boolean;
     allowComments?: boolean;
+    followedTopics?: string[];
     preferredWorkspace?: 'reader' | 'writer';
     lastWorkspace?: 'reader' | 'writer';
   },
@@ -493,8 +660,17 @@ export async function updateUserProfile(
     if (typeof payload.showFollowersList === 'boolean') {
       updateSet.showFollowersList = payload.showFollowersList;
     }
+    if (typeof payload.showPublicReviews === 'boolean') {
+      updateSet.showPublicReviews = payload.showPublicReviews;
+    }
     if (typeof payload.allowComments === 'boolean') {
       updateSet.allowComments = payload.allowComments;
+    }
+    if (Array.isArray(payload.followedTopics)) {
+      updateSet.followedTopics = payload.followedTopics
+        .map((t) => String(t).trim().toLowerCase().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 12);
     }
     if (payload.preferredWorkspace === 'reader' || payload.preferredWorkspace === 'writer') {
       updateSet.preferredWorkspace = payload.preferredWorkspace;
@@ -554,15 +730,11 @@ export async function getWriterByHandleOrUid(
       following.get(row.uid) ?? 0,
     );
 
-    const [pubRows, listRows, communityFeed] = await Promise.all([
+    const [rawAuthorPubRows, listRows, communityFeed] = await Promise.all([
       db
         .select()
         .from(publications)
-        .where(
-          isOwner
-            ? eq(publications.authorUid, row.uid)
-            : and(eq(publications.authorUid, row.uid), eq(publications.status, 'published')),
-        )
+        .where(eq(publications.authorUid, row.uid))
         .orderBy(desc(publications.publishedAt), desc(publications.updatedAt)),
       isOwner || row.showReadingActivity
         ? db
@@ -571,7 +743,11 @@ export async function getWriterByHandleOrUid(
             .where(
               isOwner
                 ? eq(readingLists.ownerUid, row.uid)
-                : and(eq(readingLists.ownerUid, row.uid), eq(readingLists.isPublic, true)),
+                : and(
+                    eq(readingLists.ownerUid, row.uid),
+                    eq(readingLists.isPublic, true),
+                    eq(readingLists.isHiddenByAdmin, false),
+                  ),
             )
             .orderBy(desc(readingLists.updatedAt))
             .limit(12)
@@ -581,15 +757,39 @@ export async function getWriterByHandleOrUid(
         : Promise.resolve({ posts: [], hasMore: false }),
     ]);
 
+    const publishedParentBookIds = new Set(
+      rawAuthorPubRows
+        .filter((p) => p.format === 'chapter' && p.status === 'published' && p.parentBookId)
+        .map((p) => p.parentBookId!),
+    );
+    const pubRows = isOwner
+      ? rawAuthorPubRows
+      : rawAuthorPubRows.filter((p) => {
+          if (p.format === 'chapter') return false;
+          if (p.status === 'published') return true;
+          if ((p.format === 'book' || p.format === 'series') && p.status === 'draft') {
+            return publishedParentBookIds.has(p.id);
+          }
+          return false;
+        });
+
     const hydrated = await hydratePublications(pubRows, viewerUid);
 
     let publicReadingLists: ReadingList[] = [];
     if (listRows.length > 0) {
       const listIds = listRows.map((l) => l.id);
-      const itemRows = await db
-        .select()
-        .from(readingListItems)
-        .where(inArray(readingListItems.listId, listIds));
+      const [itemRows, listFollowCounts] = await Promise.all([
+        db
+          .select()
+          .from(readingListItems)
+          .where(inArray(readingListItems.listId, listIds))
+          .orderBy(asc(readingListItems.position), desc(readingListItems.addedAt)),
+        db
+          .select({ listId: readingListFollows.listId, count: sql<number>`count(*)::int` })
+          .from(readingListFollows)
+          .where(inArray(readingListFollows.listId, listIds))
+          .groupBy(readingListFollows.listId),
+      ]);
       const itemPubIds = Array.from(new Set(itemRows.map((i) => i.publicationId)));
       const itemPubRows =
         itemPubIds.length > 0
@@ -600,6 +800,7 @@ export async function getWriterByHandleOrUid(
           : [];
       const hydratedListPubs = await hydratePublications(itemPubRows, viewerUid);
       const pubMap = new Map(hydratedListPubs.map((p) => [p.id, p]));
+      const listFollowMap = new Map(listFollowCounts.map((r) => [r.listId, r.count]));
       const itemsByList = new Map<string, string[]>();
       for (const item of itemRows) {
         const arr = itemsByList.get(item.listId) ?? [];
@@ -612,9 +813,12 @@ export async function getWriterByHandleOrUid(
           id: l.id,
           title: l.title,
           description: l.description,
+          coverImage: l.coverImage,
           ownerId: l.ownerUid,
           owner: profile,
           isPublic: l.isPublic,
+          isHiddenByAdmin: l.isHiddenByAdmin,
+          followersCount: listFollowMap.get(l.id) ?? 0,
           publicationIds: ids,
           publications: ids.map((id) => pubMap.get(id)).filter((p): p is Publication => Boolean(p)),
           updatedAt: formatDateLabel(l.updatedAt),
@@ -692,31 +896,102 @@ export async function listDiscoverFeed(params: {
     if (feed === 'following') {
       if (!viewerUid) return { publications: [], writers: [] };
       if (followedSet.size === 0) return { publications: [], writers: [] };
-      const rows = await db
+      const followedIds = Array.from(followedSet);
+      const [publishedRows, pubChapterParentRows] = await Promise.all([
+        db
+          .select()
+          .from(publications)
+          .where(
+            and(
+              eq(publications.status, 'published'),
+              ne(publications.format, 'chapter'),
+              inArray(publications.authorUid, followedIds),
+            ),
+          )
+          .orderBy(desc(publications.publishedAt), desc(publications.createdAt))
+          .limit(60),
+        db
+          .selectDistinct({ parentBookId: publications.parentBookId })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.format, 'chapter'),
+              eq(publications.status, 'published'),
+              inArray(publications.authorUid, followedIds),
+            ),
+          ),
+      ]);
+      const existingIds = new Set(publishedRows.map((r) => r.id));
+      const extraBookIds = pubChapterParentRows
+        .map((r) => r.parentBookId)
+        .filter((id): id is string => Boolean(id) && !existingIds.has(id));
+      const extraBooks =
+        extraBookIds.length > 0
+          ? await db
+              .select()
+              .from(publications)
+              .where(
+                and(
+                  inArray(publications.id, extraBookIds),
+                  ne(publications.status, 'archived'),
+                  eq(publications.discoveryHidden, false),
+                ),
+              )
+          : [];
+      return {
+        publications: await hydratePublications([...publishedRows, ...extraBooks], viewerUid),
+        writers: [],
+      };
+    }
+
+    const [publishedRows, pubChapterParentRows] = await Promise.all([
+      db
         .select()
         .from(publications)
         .where(
           and(
             eq(publications.status, 'published'),
-            inArray(publications.authorUid, Array.from(followedSet)),
+            ne(publications.format, 'chapter'),
+            eq(publications.discoveryHidden, false),
           ),
         )
         .orderBy(desc(publications.publishedAt), desc(publications.createdAt))
-        .limit(60);
-      return { publications: await hydratePublications(rows, viewerUid), writers: [] };
-    }
+        .limit(120),
+      db
+        .selectDistinct({ parentBookId: publications.parentBookId })
+        .from(publications)
+        .where(and(eq(publications.format, 'chapter'), eq(publications.status, 'published'))),
+    ]);
 
-    const rows = await db
-      .select()
-      .from(publications)
-      .where(eq(publications.status, 'published'))
-      .orderBy(desc(publications.publishedAt), desc(publications.createdAt))
-      .limit(120);
+    const publishedIdSet = new Set(publishedRows.map((r) => r.id));
+    const draftBookIdsWithPublishedChapters = pubChapterParentRows
+      .map((r) => r.parentBookId)
+      .filter((id): id is string => Boolean(id) && !publishedIdSet.has(id));
+    const extraDiscoverableBooks =
+      draftBookIdsWithPublishedChapters.length > 0
+        ? await db
+            .select()
+            .from(publications)
+            .where(
+              and(
+                inArray(publications.id, draftBookIdsWithPublishedChapters),
+                eq(publications.status, 'draft'),
+                eq(publications.discoveryHidden, false),
+              ),
+            )
+        : [];
 
+    const rows = [...publishedRows, ...extraDiscoverableBooks];
     let hydrated = await hydratePublications(rows, viewerUid);
 
-    if (format && format !== 'all' && VALID_FORMATS.has(format as PublicationFormat)) {
-      hydrated = hydrated.filter((p) => p.format === format);
+    const normalizedFilterFormat = format === 'series' ? 'book' : format;
+    if (
+      normalizedFilterFormat &&
+      normalizedFilterFormat !== 'all' &&
+      normalizedFilterFormat !== 'chapter' &&
+      VALID_FORMATS.has(normalizedFilterFormat as PublicationFormat)
+    ) {
+      hydrated = hydrated.filter((p) => p.format === normalizedFilterFormat);
     }
 
     if (genre && genre !== 'All') {
@@ -810,12 +1085,45 @@ export async function getPublicationDetail(
     const row = rows[0];
 
     const isOwner = viewerUid === row.authorUid;
-    if ((row.status === 'draft' || row.status === 'archived') && !isOwner) {
+    let isAuthorizedAdmin = false;
+    if (viewerUid && !isOwner) {
+      const viewerRows = await db
+        .select({ role: users.role })
+        .from(users)
+        .where(eq(users.uid, viewerUid))
+        .limit(1);
+      isAuthorizedAdmin = isAdminRole(viewerRows[0]?.role);
+    }
+    const canViewPrivate = isOwner || isAuthorizedAdmin;
+
+    const isBookRecord = row.format === 'book' || row.format === 'series';
+    let bookHasPublishedChapters = false;
+    if (isBookRecord && row.status === 'draft') {
+      const pubChild = await db
+        .select({ id: publications.id })
+        .from(publications)
+        .where(
+          and(
+            eq(publications.parentBookId, row.id),
+            eq(publications.format, 'chapter'),
+            eq(publications.status, 'published'),
+          ),
+        )
+        .limit(1);
+      bookHasPublishedChapters = pubChild.length > 0;
+    }
+
+    const publiclyViewable =
+      row.status === 'published' ||
+      row.status === 'unlisted' ||
+      (isBookRecord && row.status === 'draft' && bookHasPublishedChapters);
+
+    if (!publiclyViewable && !canViewPrivate) {
       throw new AppError(403, 'This publication is private.');
     }
 
-    // Increment view counter for published/unlisted reads
-    if (row.status === 'published' || row.status === 'unlisted') {
+    // Increment view counter for publicly viewable reads
+    if (publiclyViewable) {
       await db
         .update(publications)
         .set({ viewsCount: sql`${publications.viewsCount} + 1` })
@@ -826,10 +1134,7 @@ export async function getPublicationDetail(
     const [publication] = await hydratePublications([row], viewerUid);
 
     // Parent book & chapter sequence
-    const bookRootId =
-      row.format === 'book' || row.format === 'series'
-        ? row.id
-        : row.parentBookId ?? null;
+    const bookRootId = isBookRecord ? row.id : row.parentBookId ?? null;
 
     let parentBook: Publication | null = null;
     let chapters: Publication[] = [];
@@ -852,12 +1157,13 @@ export async function getPublicationDetail(
         .where(
           and(
             eq(publications.parentBookId, bookRootId),
-            isOwner
-              ? sql`${publications.status} != 'archived'`
+            eq(publications.format, 'chapter'),
+            canViewPrivate
+              ? ne(publications.status, 'archived')
               : eq(publications.status, 'published'),
           ),
         )
-        .orderBy(publications.chapterNumber, publications.createdAt);
+        .orderBy(asc(publications.chapterNumber), asc(publications.createdAt));
       chapters = await hydratePublications(chapterRows, viewerUid);
     }
 
@@ -936,6 +1242,7 @@ export async function savePublicationRecord(
     accessTier?: 'free' | 'paid';
     priceMinor?: number | null;
     currency?: string | null;
+    tokenPrice?: number | null;
     freePreviewPercent?: number | null;
     freePreviewText?: string | null;
     coverImage?: string | null;
@@ -945,29 +1252,106 @@ export async function savePublicationRecord(
     compiledFromEssayIds?: string[];
     genres?: string[];
     tags?: string[];
+    language?: string;
   },
 ): Promise<Publication> {
   try {
     const title = String(input.title ?? '').trim().slice(0, 180) || 'Untitled Draft';
     const subtitle = input.subtitle ? String(input.subtitle).trim().slice(0, 320) : null;
     const content = String(input.content ?? '');
-    const format: PublicationFormat = VALID_FORMATS.has(input.format) ? input.format : 'essay';
+    // Normalize legacy 'series' classification into 'book' so books are the single parent format
+    const rawFormat: PublicationFormat = VALID_FORMATS.has(input.format) ? input.format : 'essay';
+    const format: PublicationFormat = rawFormat === 'series' ? 'book' : rawFormat;
     const status: PublicationStatus = VALID_STATUSES.has(input.status) ? input.status : 'draft';
+
+    const existing = input.id
+      ? await db.select().from(publications).where(eq(publications.id, input.id)).limit(1)
+      : [];
+
+    if (existing.length > 0 && existing[0].authorUid !== authorUid) {
+      throw new AppError(403, 'You can only edit your own publications.');
+    }
+
+    // Prevent converting a parent book that already owns chapters into a non-book format
+    if (
+      existing.length > 0 &&
+      (existing[0].format === 'book' || existing[0].format === 'series') &&
+      format !== 'book'
+    ) {
+      const childCheck = await db
+        .select({ id: publications.id })
+        .from(publications)
+        .where(eq(publications.parentBookId, existing[0].id))
+        .limit(1);
+      if (childCheck.length > 0) {
+        throw new AppError(
+          400,
+          'This book contains chapters and must remain a Book publication.',
+        );
+      }
+    }
+
+    // Enforce strict Book -> Chapter parent-child relationship in the data model
+    let parentBookId: string | null = null;
+    let parentBookRow: (typeof publications.$inferSelect) | null = null;
+    if (format === 'chapter') {
+      const requestedParentId =
+        input.parentBookId !== undefined
+          ? input.parentBookId
+          : existing[0]?.parentBookId ?? null;
+      if (!requestedParentId || !String(requestedParentId).trim()) {
+        throw new AppError(
+          400,
+          'Every chapter must belong to a parent book. Create or select a book first.',
+        );
+      }
+      if (existing.length > 0 && requestedParentId === existing[0].id) {
+        throw new AppError(400, 'A chapter cannot be its own parent book.');
+      }
+      const parent = await db
+        .select()
+        .from(publications)
+        .where(eq(publications.id, String(requestedParentId).trim()))
+        .limit(1);
+      if (parent.length === 0) {
+        throw new AppError(404, 'Selected parent book was not found.');
+      }
+      if (parent[0].authorUid !== authorUid) {
+        throw new AppError(403, 'Selected book does not belong to your account.');
+      }
+      if (parent[0].format !== 'book' && parent[0].format !== 'series') {
+        throw new AppError(400, 'Chapters can only be added inside a Book publication.');
+      }
+      parentBookId = parent[0].id;
+      parentBookRow = parent[0];
+    }
+
     const coverTheme: CoverTheme =
-      input.coverTheme && VALID_THEMES.has(input.coverTheme) ? input.coverTheme : 'teal';
+      input.coverTheme && VALID_THEMES.has(input.coverTheme)
+        ? input.coverTheme
+        : parentBookRow && VALID_THEMES.has(parentBookRow.coverTheme as CoverTheme)
+          ? (parentBookRow.coverTheme as CoverTheme)
+          : 'teal';
     const coverImage = input.coverImage ? sanitizeSafeUrl(input.coverImage) : null;
-    const genres = Array.isArray(input.genres)
-      ? input.genres
-          .map((g) => String(g).trim().slice(0, 48))
-          .filter(Boolean)
-          .slice(0, 3)
-      : ['Essays & Culture'];
+    const language =
+      typeof input.language === 'string' && input.language.trim()
+        ? input.language.trim().toLowerCase().slice(0, 12)
+        : parentBookRow?.language || 'en';
+    const genres =
+      Array.isArray(input.genres) && input.genres.length > 0
+        ? input.genres
+            .map((g) => String(g).trim().slice(0, 48))
+            .filter(Boolean)
+            .slice(0, 3)
+        : parentBookRow?.genres && parentBookRow.genres.length > 0
+          ? parentBookRow.genres
+          : ['Essays & Culture'];
     const tags = Array.isArray(input.tags)
       ? input.tags
           .map((t) => String(t).trim().toLowerCase().slice(0, 32))
           .filter(Boolean)
           .slice(0, 8)
-      : [];
+      : existing[0]?.tags ?? parentBookRow?.tags ?? [];
 
     const wordCount = countWords(content);
     const readTimeMinutes = Math.max(1, Math.ceil(wordCount / 200));
@@ -982,32 +1366,12 @@ export async function savePublicationRecord(
         .slice(0, 200) ||
       'Draft in progress.';
 
-    // Verify parentBook ownership if chapter belongs to a book
-    let parentBookId: string | null = null;
-    if (format === 'chapter' && input.parentBookId) {
-      const parent = await db
-        .select({ id: publications.id, authorUid: publications.authorUid })
-        .from(publications)
-        .where(eq(publications.id, input.parentBookId))
-        .limit(1);
-      if (parent.length === 0 || parent[0].authorUid !== authorUid) {
-        throw new AppError(403, 'Selected book does not belong to your account.');
-      }
-      parentBookId = parent[0].id;
-    }
-
-    const existing = input.id
-      ? await db.select().from(publications).where(eq(publications.id, input.id)).limit(1)
-      : [];
-
-    if (existing.length > 0 && existing[0].authorUid !== authorUid) {
-      throw new AppError(403, 'You can only edit your own publications.');
-    }
-
-    // Validate monetization & pricing settings
+    // Validate monetization & Book Token pricing settings
+    // Note: updating pricing or toggling accessTier NEVER revokes existing content_entitlements.
     const isPaid = input.accessTier === 'paid';
     let priceMinor: number | null = null;
     let currency: string | null = null;
+    let tokenPrice: number | null = null;
     let priceLabel: string | null = null;
     const freePreviewPercent = Math.max(
       10,
@@ -1019,43 +1383,87 @@ export async function savePublicationRecord(
         : null;
 
     if (isPaid) {
-      const resolvedCurrency = String(
-        input.currency ?? existing[0]?.currency ?? 'NGN',
-      )
+      const resolvedCurrency = String(input.currency ?? existing[0]?.currency ?? 'NGN')
         .trim()
         .toUpperCase();
       const market = await getMarketByCurrencyOrCountry(resolvedCurrency);
-      if (!market) {
-        throw new AppError(
-          400,
-          `Currency "${resolvedCurrency}" is not supported. Choose NGN, GHS, KES, or RWF.`,
-        );
-      }
-      const rawPrice =
-        input.priceMinor !== undefined && input.priceMinor !== null
-          ? Math.round(Number(input.priceMinor))
-          : existing[0]?.priceMinor ?? 0;
+      const rawTokens =
+        input.tokenPrice !== undefined && input.tokenPrice !== null
+          ? Math.floor(Number(input.tokenPrice))
+          : existing[0]?.tokenPrice ?? null;
 
-      if (status === 'published') {
-        if (!Number.isFinite(rawPrice) || rawPrice < market.minTransactionMinor) {
+      if (rawTokens !== null && Number.isFinite(rawTokens) && rawTokens > 0) {
+        if (rawTokens < 1 || rawTokens > 10000) {
+          throw new AppError(400, 'Book Token price must be between 1 and 10,000 Book Tokens.');
+        }
+        tokenPrice = rawTokens;
+        const unitMinor = market?.tokenUnitPriceMinor ?? 5000;
+        priceMinor =
+          input.priceMinor !== undefined && input.priceMinor !== null && Number(input.priceMinor) > 0
+            ? Math.round(Number(input.priceMinor))
+            : rawTokens * unitMinor;
+        currency = market?.currency ?? 'NGN';
+        priceLabel = `${tokenPrice} Book Token${tokenPrice === 1 ? '' : 's'}`;
+      } else {
+        if (!market) {
           throw new AppError(
             400,
-            `Paid publications in ${market.currency} must be priced at least ${formatMoneyMinor(market.minTransactionMinor, market.currency, market.minorUnits)}.`,
+            `Currency "${resolvedCurrency}" is not configured in launch markets.`,
           );
         }
-        if (rawPrice > market.maxTransactionMinor) {
+        if (
+          !market.enabled ||
+          market.providerAvailability === 'requires_additional_provider' ||
+          market.providerCode === 'unassigned'
+        ) {
           throw new AppError(
             400,
-            `Price exceeds the maximum limit (${formatMoneyMinor(market.maxTransactionMinor, market.currency, market.minorUnits)}) for ${market.countryName}.`,
+            `Paid publishing in ${market.countryName} (${market.currency}) is currently unavailable: ${
+              market.availabilityReason ||
+              'an additional payment provider is required before checkout can be enabled.'
+            }`,
           );
         }
+        const rawPrice =
+          input.priceMinor !== undefined && input.priceMinor !== null
+            ? Math.round(Number(input.priceMinor))
+            : existing[0]?.priceMinor ?? 0;
+
+        if (status === 'published') {
+          if (!Number.isFinite(rawPrice) || rawPrice < market.minTransactionMinor) {
+            throw new AppError(
+              400,
+              `Set a Book Token price (at least 1 token) or a local price of at least ${formatMoneyMinor(
+                market.minTransactionMinor,
+                market.currency,
+                market.minorUnits,
+              )}.`,
+            );
+          }
+          if (rawPrice > market.maxTransactionMinor) {
+            throw new AppError(
+              400,
+              `Price exceeds the maximum limit (${formatMoneyMinor(
+                market.maxTransactionMinor,
+                market.currency,
+                market.minorUnits,
+              )}) for ${market.countryName}.`,
+            );
+          }
+        }
+        priceMinor = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : null;
+        currency = market.currency;
+        tokenPrice =
+          priceMinor && market.tokenUnitPriceMinor > 0
+            ? Math.max(1, Math.round(priceMinor / market.tokenUnitPriceMinor))
+            : null;
+        priceLabel =
+          tokenPrice && tokenPrice > 0
+            ? `${tokenPrice} Book Token${tokenPrice === 1 ? '' : 's'}`
+            : priceMinor && priceMinor > 0
+              ? formatMoneyMinor(priceMinor, market.currency, market.minorUnits)
+              : `Paid (${market.currency})`;
       }
-      priceMinor = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : null;
-      currency = market.currency;
-      priceLabel =
-        priceMinor && priceMinor > 0
-          ? formatMoneyMinor(priceMinor, market.currency, market.minorUnits)
-          : `Paid (${market.currency})`;
     }
 
     const pubId = existing.length > 0 ? existing[0].id : `pub-${crypto.randomUUID()}`;
@@ -1081,12 +1489,27 @@ export async function savePublicationRecord(
         ? existing[0]?.publishedAt ?? now
         : existing[0]?.publishedAt ?? null;
 
-    const chapterNumber =
-      format === 'chapter'
-        ? typeof input.chapterNumber === 'number' && input.chapterNumber > 0
-          ? Math.floor(input.chapterNumber)
-          : existing[0]?.chapterNumber ?? 1
-        : null;
+    let chapterNumber: number | null = null;
+    if (format === 'chapter') {
+      if (typeof input.chapterNumber === 'number' && input.chapterNumber > 0) {
+        chapterNumber = Math.floor(input.chapterNumber);
+      } else if (existing[0]?.chapterNumber && existing[0].chapterNumber > 0) {
+        chapterNumber = existing[0].chapterNumber;
+      } else if (parentBookId) {
+        const maxRow = await db
+          .select({ maxNum: sql<number>`coalesce(max(${publications.chapterNumber}), 0)::int` })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.parentBookId, parentBookId),
+              eq(publications.format, 'chapter'),
+            ),
+          );
+        chapterNumber = (maxRow[0]?.maxNum ?? 0) + 1;
+      } else {
+        chapterNumber = 1;
+      }
+    }
 
     if (existing.length > 0) {
       await db
@@ -1100,6 +1523,7 @@ export async function savePublicationRecord(
           priceLabel,
           priceMinor,
           currency,
+          tokenPrice,
           freePreviewPercent,
           freePreviewText,
           title,
@@ -1112,6 +1536,7 @@ export async function savePublicationRecord(
           chapterNumber,
           genres,
           tags,
+          language,
           readTimeMinutes,
           wordCount,
           publishedAt,
@@ -1130,6 +1555,7 @@ export async function savePublicationRecord(
         priceLabel,
         priceMinor,
         currency,
+        tokenPrice,
         freePreviewPercent,
         freePreviewText,
         title,
@@ -1142,6 +1568,7 @@ export async function savePublicationRecord(
         chapterNumber,
         genres,
         tags,
+        language,
         readTimeMinutes,
         wordCount,
         publishedAt,
@@ -1173,7 +1600,9 @@ export async function savePublicationRecord(
         .select({ followerUid: follows.followerUid })
         .from(follows)
         .where(eq(follows.followingUid, authorUid));
+      const notifiedSet = new Set<string>([authorUid]);
       for (const f of followerRows) {
+        notifiedSet.add(f.followerUid);
         await createNotificationIfAllowed({
           recipientUid: f.followerUid,
           actorUid: authorUid,
@@ -1182,6 +1611,40 @@ export async function savePublicationRecord(
           dedupeKey: `pub:${pubId}`,
           message: `published "${title}"`,
         });
+      }
+
+      // Opt-in notifications for readers who opted into genre/topic releases (non-spammy cap)
+      const optedInRows = await db
+        .select({
+          userUid: notificationPreferences.userUid,
+          readingInterests: users.readingInterests,
+          followedTopics: users.followedTopics,
+        })
+        .from(notificationPreferences)
+        .innerJoin(users, eq(users.uid, notificationPreferences.userUid))
+        .where(eq(notificationPreferences.notifyGenreReleases, true))
+        .limit(80);
+      const lowerGenres = new Set(genres.map((g) => g.toLowerCase()));
+      const lowerTags = new Set(tags.map((t) => t.toLowerCase()));
+      for (const reader of optedInRows) {
+        if (notifiedSet.has(reader.userUid)) continue;
+        const matchedGenre = (reader.readingInterests ?? []).find((g) =>
+          lowerGenres.has(g.toLowerCase()),
+        );
+        const matchedTopic = (reader.followedTopics ?? []).find((t) =>
+          lowerTags.has(t.toLowerCase()),
+        );
+        if (matchedGenre || matchedTopic) {
+          notifiedSet.add(reader.userUid);
+          await createNotificationIfAllowed({
+            recipientUid: reader.userUid,
+            actorUid: authorUid,
+            type: 'genre_release',
+            publicationId: pubId,
+            dedupeKey: `genre_rel:${pubId}:${reader.userUid}`,
+            message: `published "${title}" in ${matchedGenre || `#${matchedTopic}`}`,
+          });
+        }
       }
     }
 
@@ -1216,6 +1679,117 @@ export async function deletePublicationRecord(
     console.error('Database error in deletePublicationRecord:', error);
     throw new Error('Could not delete publication.', { cause: error });
   }
+}
+
+/**
+ * Idempotent data-integrity repair for legacy book/series/chapter records:
+ * 1. Converts any legacy format='series' publications into format='book' without touching IDs, content, status, or metrics.
+ * 2. Attaches any orphaned format='chapter' rows (parentBookId IS NULL) to a matching parent book owned by the same author
+ *    (handling cases like draft "One Call" + published orphaned "Chapter 1" while preserving views, content, and status).
+ */
+export async function repairLegacyBookChapterData(): Promise<{
+  seriesConverted: number;
+  orphanedChaptersAttached: number;
+  repairedDetails: string[];
+}> {
+  const repairedDetails: string[] = [];
+
+  // Step 1: Normalize any legacy 'series' publications to 'book'
+  const convertedSeries = await db
+    .update(publications)
+    .set({ format: 'book' })
+    .where(eq(publications.format, 'series'))
+    .returning({ id: publications.id, title: publications.title });
+
+  for (const row of convertedSeries) {
+    repairedDetails.push(`Converted legacy series "${row.title}" (${row.id}) to format='book'.`);
+  }
+
+  // Step 2: Inspect any orphaned chapters (format='chapter' AND parent_book_id IS NULL)
+  const orphanChapters = await db
+    .select()
+    .from(publications)
+    .where(and(eq(publications.format, 'chapter'), isNull(publications.parentBookId)))
+    .orderBy(asc(publications.createdAt));
+
+  let orphanedChaptersAttached = 0;
+
+  if (orphanChapters.length > 0) {
+    const authorUids = Array.from(new Set(orphanChapters.map((c) => c.authorUid)));
+    const authorBooks = await db
+      .select()
+      .from(publications)
+      .where(
+        and(inArray(publications.authorUid, authorUids), eq(publications.format, 'book')),
+      )
+      .orderBy(desc(publications.updatedAt));
+
+    const booksByAuthor = new Map<string, (typeof publications.$inferSelect)[]>();
+    for (const b of authorBooks) {
+      const list = booksByAuthor.get(b.authorUid) ?? [];
+      list.push(b);
+      booksByAuthor.set(b.authorUid, list);
+    }
+
+    for (const orphan of orphanChapters) {
+      const candidates = booksByAuthor.get(orphan.authorUid) ?? [];
+      if (candidates.length === 0) continue;
+
+      let targetBook = candidates.length === 1 ? candidates[0] : null;
+      if (!targetBook) {
+        const orphanTitleLower = orphan.title.toLowerCase();
+        // Match explicit book title reference or known "One Call" parent book if author has multiple books
+        targetBook =
+          candidates.find((b) => orphanTitleLower.includes(b.title.toLowerCase())) ??
+          candidates.find((b) => b.title.trim().toLowerCase() === 'one call') ??
+          candidates.find((b) => b.status === 'draft') ??
+          null;
+      }
+
+      if (!targetBook) continue;
+
+      // Preserve existing chapterNumber if valid, otherwise assign next sequential number
+      let nextChapterNum = orphan.chapterNumber;
+      if (!nextChapterNum || nextChapterNum < 1) {
+        const matchNum = orphan.title.match(/chapter\s+(\d+)/i);
+        if (matchNum) {
+          nextChapterNum = Math.max(1, Number(matchNum[1]) || 1);
+        } else {
+          const maxRow = await db
+            .select({
+              maxNum: sql<number>`coalesce(max(${publications.chapterNumber}), 0)::int`,
+            })
+            .from(publications)
+            .where(
+              and(
+                eq(publications.parentBookId, targetBook.id),
+                eq(publications.format, 'chapter'),
+              ),
+            );
+          nextChapterNum = (maxRow[0]?.maxNum ?? 0) + 1;
+        }
+      }
+
+      await db
+        .update(publications)
+        .set({
+          parentBookId: targetBook.id,
+          chapterNumber: nextChapterNum,
+        })
+        .where(eq(publications.id, orphan.id));
+
+      orphanedChaptersAttached += 1;
+      repairedDetails.push(
+        `Attached orphaned chapter "${orphan.title}" (${orphan.id}, views=${orphan.viewsCount}) to parent book "${targetBook.title}" (${targetBook.id}) as Chapter ${nextChapterNum}.`,
+      );
+    }
+  }
+
+  return {
+    seriesConverted: convertedSeries.length,
+    orphanedChaptersAttached,
+    repairedDetails,
+  };
 }
 
 export async function togglePublicationLike(
@@ -1403,40 +1977,105 @@ export async function getUserLibrary(userUid: string): Promise<{
   progress: ReadingProgress[];
   saved: Publication[];
   readingLists: ReadingList[];
+  followedReadingLists: ReadingList[];
+  followedCollections: {
+    id: string;
+    slug: string;
+    title: string;
+    description: string;
+    coverImage: string | null;
+    coverTheme: CoverTheme;
+    themeTag: string;
+  }[];
   followedWriters: UserProfile[];
   followingIds: string[];
 }> {
   try {
-    const [progressRows, bookmarkRows, listRows, followRows] = await Promise.all([
-      db
-        .select()
-        .from(readingProgress)
-        .where(eq(readingProgress.userUid, userUid))
-        .orderBy(desc(readingProgress.lastReadAt)),
-      db
-        .select()
-        .from(bookmarks)
-        .where(eq(bookmarks.userUid, userUid))
-        .orderBy(desc(bookmarks.createdAt)),
-      db
-        .select()
-        .from(readingLists)
-        .where(eq(readingLists.ownerUid, userUid))
-        .orderBy(desc(readingLists.updatedAt)),
-      db
-        .select({ followingUid: follows.followingUid })
-        .from(follows)
-        .where(eq(follows.followerUid, userUid)),
+    const [progressRows, bookmarkRows, listRows, followRows, followedListLinkRows, followedColLinkRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(readingProgress)
+          .where(eq(readingProgress.userUid, userUid))
+          .orderBy(desc(readingProgress.lastReadAt)),
+        db
+          .select()
+          .from(bookmarks)
+          .where(eq(bookmarks.userUid, userUid))
+          .orderBy(desc(bookmarks.createdAt)),
+        db
+          .select()
+          .from(readingLists)
+          .where(eq(readingLists.ownerUid, userUid))
+          .orderBy(desc(readingLists.updatedAt)),
+        db
+          .select({ followingUid: follows.followingUid })
+          .from(follows)
+          .where(eq(follows.followerUid, userUid)),
+        db
+          .select({ listId: readingListFollows.listId })
+          .from(readingListFollows)
+          .where(eq(readingListFollows.userUid, userUid))
+          .orderBy(desc(readingListFollows.createdAt)),
+        db
+          .select({ collectionId: collectionFollows.collectionId })
+          .from(collectionFollows)
+          .where(eq(collectionFollows.userUid, userUid))
+          .orderBy(desc(collectionFollows.createdAt)),
+      ]);
+
+    const followedListIds = followedListLinkRows.map((r) => r.listId);
+    const followedColIds = followedColLinkRows.map((r) => r.collectionId);
+
+    const [followedListRows, followedColRows] = await Promise.all([
+      followedListIds.length > 0
+        ? db
+            .select()
+            .from(readingLists)
+            .where(
+              and(
+                inArray(readingLists.id, followedListIds),
+                eq(readingLists.isPublic, true),
+                eq(readingLists.isHiddenByAdmin, false),
+              ),
+            )
+        : Promise.resolve([]),
+      followedColIds.length > 0
+        ? db
+            .select()
+            .from(curatedCollections)
+            .where(inArray(curatedCollections.id, followedColIds))
+        : Promise.resolve([]),
     ]);
 
-    const listIds = listRows.map((l) => l.id);
-    const listItemRows =
-      listIds.length > 0
-        ? await db
-            .select()
-            .from(readingListItems)
-            .where(inArray(readingListItems.listId, listIds))
+    const allListIds = Array.from(
+      new Set([...listRows.map((l) => l.id), ...followedListRows.map((l) => l.id)]),
+    );
+    const [listItemRows, listFollowCounts] =
+      allListIds.length > 0
+        ? await Promise.all([
+            db
+              .select()
+              .from(readingListItems)
+              .where(inArray(readingListItems.listId, allListIds))
+              .orderBy(asc(readingListItems.position), desc(readingListItems.addedAt)),
+            db
+              .select({ listId: readingListFollows.listId, count: sql<number>`count(*)::int` })
+              .from(readingListFollows)
+              .where(inArray(readingListFollows.listId, allListIds))
+              .groupBy(readingListFollows.listId),
+          ])
+        : [[], []];
+
+    const listFollowMap = new Map(listFollowCounts.map((r) => [r.listId, r.count]));
+    const followedListOwnerUids = Array.from(new Set(followedListRows.map((l) => l.ownerUid)));
+    const followedListOwnerRows =
+      followedListOwnerUids.length > 0
+        ? await db.select().from(users).where(inArray(users.uid, followedListOwnerUids))
         : [];
+    const followedListOwnerMap = new Map(
+      followedListOwnerRows.map((u) => [u.uid, mapUserRow(u, userUid, 0, 0)]),
+    );
 
     const allPubIds = Array.from(
       new Set([
@@ -1479,13 +2118,54 @@ export async function getUserLibrary(userUid: string): Promise<{
         id: l.id,
         title: l.title,
         description: l.description,
+        coverImage: l.coverImage,
         ownerId: l.ownerUid,
         isPublic: l.isPublic,
+        isHiddenByAdmin: l.isHiddenByAdmin,
+        followersCount: listFollowMap.get(l.id) ?? 0,
+        isFollowing: false,
         publicationIds: ids,
         publications: ids.map((id) => pubMap.get(id)).filter((p): p is Publication => Boolean(p)),
         updatedAt: formatDateLabel(l.updatedAt),
       };
     });
+
+    const hydratedFollowedLists: ReadingList[] = followedListRows.map((l) => {
+      const ids = itemsByList.get(l.id) ?? [];
+      return {
+        id: l.id,
+        title: l.title,
+        description: l.description,
+        coverImage: l.coverImage,
+        ownerId: l.ownerUid,
+        owner: followedListOwnerMap.get(l.ownerUid),
+        isPublic: l.isPublic,
+        followersCount: listFollowMap.get(l.id) ?? 0,
+        isFollowing: true,
+        publicationIds: ids,
+        publications: ids.map((id) => pubMap.get(id)).filter((p): p is Publication => Boolean(p)),
+        updatedAt: formatDateLabel(l.updatedAt),
+      };
+    });
+
+    const now = new Date();
+    const followedCollections = followedColRows
+      .filter(
+        (c) =>
+          c.status === 'published' ||
+          (c.status === 'scheduled' && c.publishAt && c.publishAt <= now),
+      )
+      .map((c) => ({
+        id: c.id,
+        slug: c.slug,
+        title: c.title,
+        description: c.description,
+        coverImage: c.coverImage,
+        coverTheme: (VALID_THEMES.has(c.coverTheme as CoverTheme)
+          ? c.coverTheme
+          : 'teal') as CoverTheme,
+        themeTag: c.themeTag,
+      }));
 
     const followingIds = followRows.map((f) => f.followingUid);
     const followedUserRows =
@@ -1501,6 +2181,8 @@ export async function getUserLibrary(userUid: string): Promise<{
       progress,
       saved,
       readingLists: hydratedLists,
+      followedReadingLists: hydratedFollowedLists,
+      followedCollections,
       followedWriters,
       followingIds,
     };
@@ -1515,17 +2197,37 @@ export async function listPublicReadingLists(viewerUid?: string): Promise<Readin
     const listRows = await db
       .select()
       .from(readingLists)
-      .where(eq(readingLists.isPublic, true))
+      .where(and(eq(readingLists.isPublic, true), eq(readingLists.isHiddenByAdmin, false)))
       .orderBy(desc(readingLists.updatedAt))
-      .limit(12);
+      .limit(18);
 
     if (listRows.length === 0) return [];
     const listIds = listRows.map((l) => l.id);
     const ownerUids = Array.from(new Set(listRows.map((l) => l.ownerUid)));
 
-    const [itemRows, ownerRows] = await Promise.all([
-      db.select().from(readingListItems).where(inArray(readingListItems.listId, listIds)),
+    const [itemRows, ownerRows, followCounts, viewerFollows] = await Promise.all([
+      db
+        .select()
+        .from(readingListItems)
+        .where(inArray(readingListItems.listId, listIds))
+        .orderBy(asc(readingListItems.position), desc(readingListItems.addedAt)),
       db.select().from(users).where(inArray(users.uid, ownerUids)),
+      db
+        .select({ listId: readingListFollows.listId, count: sql<number>`count(*)::int` })
+        .from(readingListFollows)
+        .where(inArray(readingListFollows.listId, listIds))
+        .groupBy(readingListFollows.listId),
+      viewerUid
+        ? db
+            .select({ listId: readingListFollows.listId })
+            .from(readingListFollows)
+            .where(
+              and(
+                eq(readingListFollows.userUid, viewerUid),
+                inArray(readingListFollows.listId, listIds),
+              ),
+            )
+        : Promise.resolve([]),
     ]);
 
     const pubIds = Array.from(new Set(itemRows.map((i) => i.publicationId)));
@@ -1536,6 +2238,8 @@ export async function listPublicReadingLists(viewerUid?: string): Promise<Readin
     const hydratedPubs = await hydratePublications(pubRows, viewerUid);
     const pubMap = new Map(hydratedPubs.map((p) => [p.id, p]));
     const ownerMap = new Map(ownerRows.map((u) => [u.uid, mapUserRow(u, viewerUid, 0, 0)]));
+    const followCountMap = new Map(followCounts.map((r) => [r.listId, r.count]));
+    const viewerFollowSet = new Set(viewerFollows.map((r) => r.listId));
 
     const itemsByList = new Map<string, string[]>();
     for (const item of itemRows) {
@@ -1550,9 +2254,12 @@ export async function listPublicReadingLists(viewerUid?: string): Promise<Readin
         id: l.id,
         title: l.title,
         description: l.description,
+        coverImage: l.coverImage,
         ownerId: l.ownerUid,
         owner: ownerMap.get(l.ownerUid),
         isPublic: l.isPublic,
+        followersCount: followCountMap.get(l.id) ?? 0,
+        isFollowing: viewerFollowSet.has(l.id),
         publicationIds: ids,
         publications: ids.map((id) => pubMap.get(id)).filter((p): p is Publication => Boolean(p)),
         updatedAt: formatDateLabel(l.updatedAt),
@@ -1569,10 +2276,12 @@ export async function createReadingListRecord(
   title: string,
   description: string,
   isPublic: boolean,
+  coverImage?: string | null,
 ): Promise<ReadingList> {
   try {
     const cleanedTitle = title.trim().slice(0, 80);
     if (!cleanedTitle) throw new AppError(400, 'Reading list title is required.');
+    const safeCover = coverImage ? sanitizeSafeUrl(coverImage) : null;
     const id = `list-${crypto.randomUUID()}`;
     const inserted = await db
       .insert(readingLists)
@@ -1581,6 +2290,7 @@ export async function createReadingListRecord(
         ownerUid,
         title: cleanedTitle,
         description: description.trim().slice(0, 240),
+        coverImage: safeCover,
         isPublic,
       })
       .returning();
@@ -1589,8 +2299,11 @@ export async function createReadingListRecord(
       id: inserted[0].id,
       title: inserted[0].title,
       description: inserted[0].description,
+      coverImage: inserted[0].coverImage,
       ownerId: ownerUid,
       isPublic: inserted[0].isPublic,
+      followersCount: 0,
+      isFollowing: false,
       publicationIds: [],
       publications: [],
       updatedAt: 'Just now',
@@ -1644,7 +2357,13 @@ export async function toggleReadingListItemRecord(
       return { included: false };
     }
 
-    await db.insert(readingListItems).values({ listId, publicationId });
+    const maxPosRow = await db
+      .select({ maxPos: sql<number>`coalesce(max(${readingListItems.position}), -1)::int` })
+      .from(readingListItems)
+      .where(eq(readingListItems.listId, listId));
+    const nextPos = (maxPosRow[0]?.maxPos ?? -1) + 1;
+
+    await db.insert(readingListItems).values({ listId, publicationId, position: nextPos });
     await db
       .update(readingLists)
       .set({ updatedAt: new Date() })
@@ -1664,15 +2383,21 @@ export async function getUserNotifications(recipientUid: string): Promise<Notifi
       .from(notifications)
       .where(eq(notifications.recipientUid, recipientUid))
       .orderBy(desc(notifications.createdAt))
-      .limit(40);
+      .limit(50);
 
     if (rows.length === 0) return [];
     const actorUids = Array.from(new Set(rows.map((r) => r.actorUid)));
     const pubIds = Array.from(
       new Set(rows.map((r) => r.publicationId).filter((id): id is string => Boolean(id))),
     );
+    const vaultIds = Array.from(
+      new Set(rows.map((r) => r.vaultCampaignId).filter((id): id is string => Boolean(id))),
+    );
+    const colIds = Array.from(
+      new Set(rows.map((r) => r.collectionId).filter((id): id is string => Boolean(id))),
+    );
 
-    const [actorRows, pubRows] = await Promise.all([
+    const [actorRows, pubRows, vaultRows, colRows] = await Promise.all([
       db.select().from(users).where(inArray(users.uid, actorUids)),
       pubIds.length > 0
         ? db
@@ -1680,10 +2405,24 @@ export async function getUserNotifications(recipientUid: string): Promise<Notifi
             .from(publications)
             .where(inArray(publications.id, pubIds))
         : Promise.resolve([]),
+      vaultIds.length > 0
+        ? db
+            .select({ id: vaultCampaigns.id, slug: vaultCampaigns.slug })
+            .from(vaultCampaigns)
+            .where(inArray(vaultCampaigns.id, vaultIds))
+        : Promise.resolve([]),
+      colIds.length > 0
+        ? db
+            .select({ id: curatedCollections.id, slug: curatedCollections.slug })
+            .from(curatedCollections)
+            .where(inArray(curatedCollections.id, colIds))
+        : Promise.resolve([]),
     ]);
 
     const actorMap = new Map(actorRows.map((u) => [u.uid, mapUserRow(u, recipientUid, 0, 0)]));
     const slugMap = new Map(pubRows.map((p) => [p.id, p.slug]));
+    const vaultSlugMap = new Map(vaultRows.map((v) => [v.id, v.slug]));
+    const colSlugMap = new Map(colRows.map((c) => [c.id, c.slug]));
 
     return rows.map((r) => ({
       id: r.id,
@@ -1693,6 +2432,12 @@ export async function getUserNotifications(recipientUid: string): Promise<Notifi
       publicationId: r.publicationId,
       publicationSlug: r.publicationId ? slugMap.get(r.publicationId) ?? null : null,
       communityPostId: r.communityPostId,
+      vaultCampaignId: r.vaultCampaignId,
+      vaultCampaignSlug: r.vaultCampaignId ? vaultSlugMap.get(r.vaultCampaignId) ?? null : null,
+      readingListId: r.readingListId,
+      collectionId: r.collectionId,
+      collectionSlug: r.collectionId ? colSlugMap.get(r.collectionId) ?? null : null,
+      reviewId: r.reviewId,
       commentId: r.commentId,
       message: r.message,
       createdAt: formatRelativeTime(r.createdAt),

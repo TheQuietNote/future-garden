@@ -14,8 +14,10 @@ import { apiRequest } from '../lib/api';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   AppSection,
+  isAdminRole,
   OnboardingIntent,
   Publication,
+  ReaderWalletSummary,
   ReadingList,
   ReadingPreferences,
   RouteState,
@@ -39,6 +41,15 @@ const WRITER_SECTIONS = new Set<AppSection>([
   'write',
   'writer-analytics',
   'writer-earnings',
+  'writer-vault',
+]);
+
+const ADMIN_SECTIONS = new Set<AppSection>([
+  'admin',
+  'admin-users',
+  'admin-monetization',
+  'admin-vault',
+  'admin-discovery',
 ]);
 
 const READER_SECTIONS = new Set<AppSection>([
@@ -51,6 +62,12 @@ const READER_SECTIONS = new Set<AppSection>([
   'read',
   'list',
   'writer',
+  'vault',
+  'vault-checkout',
+  'wallet',
+  'wallet-checkout',
+  'collections',
+  'collection',
 ]);
 
 function loadUiPrefs(): { theme: 'light' | 'dark'; readingPrefs: ReadingPreferences } {
@@ -78,6 +95,25 @@ function parseRouteFromLocation(): RouteState {
 
   const [first, ...rest] = raw.split('/');
   const param = rest.join('/');
+
+  // Support nested admin URLs like /admin/book-vault, /admin/users, /admin/monetization, /admin/discovery
+  if (first === 'admin' && rest.length > 0) {
+    const sub = rest[0].toLowerCase();
+    const subParam = rest.slice(1).join('/');
+    if (sub === 'book-vault' || sub === 'vault') {
+      return { section: 'admin-vault', param: subParam ? decodeURIComponent(subParam) : undefined };
+    }
+    if (sub === 'users' || sub === 'roles') {
+      return { section: 'admin-users' };
+    }
+    if (sub === 'monetization' || sub === 'finance' || sub === 'wallets') {
+      return { section: 'admin-monetization' };
+    }
+    if (sub === 'discovery') {
+      return { section: 'admin-discovery' };
+    }
+  }
+
   const validSections: AppSection[] = [
     'discover',
     'following',
@@ -100,8 +136,19 @@ function parseRouteFromLocation(): RouteState {
     'writer-books',
     'writer-analytics',
     'writer-earnings',
+    'writer-vault',
+    'vault',
+    'vault-checkout',
     'checkout',
+    'wallet',
+    'wallet-checkout',
+    'collections',
+    'collection',
+    'admin',
+    'admin-users',
     'admin-monetization',
+    'admin-vault',
+    'admin-discovery',
   ];
 
   if (validSections.includes(first as AppSection)) {
@@ -205,14 +252,21 @@ interface PlatformContextValue {
   bookmarkedIds: string[];
   unreadNotificationsCount: number;
   setUnreadNotificationsCount: (count: number) => void;
+  walletSummary: ReaderWalletSummary | null;
+  refreshWalletSummary: () => Promise<ReaderWalletSummary | null>;
 
   toggleLike: (publicationId: string) => Promise<{ liked: boolean; likesCount: number } | null>;
   toggleBookmark: (publicationId: string) => Promise<boolean | null>;
   toggleFollow: (userId: string) => Promise<{ following: boolean; followersCount: number } | null>;
   uploadImage: (file: File) => Promise<string>;
 
+  becomeWriter: () => Promise<UserProfile>;
+
   toastMessage: string | null;
   showToast: (message: string) => void;
+  accessDeniedMessage: string | null;
+  triggerAccessDenied: (message: string) => void;
+  clearAccessDenied: () => void;
 }
 
 const PlatformContext = createContext<PlatformContextValue | null>(null);
@@ -251,10 +305,20 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [followingIds, setFollowingIds] = useState<string[]>([]);
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>([]);
   const [unreadNotificationsCount, setUnreadNotificationsCount] = useState(0);
+  const [walletSummary, setWalletSummary] = useState<ReaderWalletSummary | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [accessDeniedMessage, setAccessDeniedMessage] = useState<string | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
+  }, []);
+
+  const triggerAccessDenied = useCallback((message: string) => {
+    setAccessDeniedMessage(message);
+  }, []);
+
+  const clearAccessDenied = useCallback(() => {
+    setAccessDeniedMessage(null);
   }, []);
 
   useEffect(() => {
@@ -310,6 +374,27 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
+
+  // Proactive global guard: immediately redirect unauthorized users off any admin URL
+  useEffect(() => {
+    if (authLoading) return;
+    if (ADMIN_SECTIONS.has(route.section) && (!currentUser || !isAdminRole(currentUser.role))) {
+      setAccessDeniedMessage(
+        'Access denied: Administrator permissions are required to access the Admin Dashboard.',
+      );
+      navigate(currentUser ? 'discover' : 'auth');
+    }
+  }, [authLoading, currentUser, navigate, route.section]);
+
+  const becomeWriter = useCallback(async (): Promise<UserProfile> => {
+    const data = await apiRequest<{ profile: UserProfile }>('/api/me/become-writer', {
+      method: 'POST',
+      requireToken: true,
+    });
+    setCurrentUser(data.profile);
+    showToast('Writer account activated. You can now publish and manage your works.');
+    return data.profile;
+  }, [showToast]);
 
   const openPublication = useCallback(
     (slugOrId: string) => {
@@ -414,12 +499,29 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshWalletSummary = useCallback(async (): Promise<ReaderWalletSummary | null> => {
+    if (!auth.currentUser) {
+      setWalletSummary(null);
+      return null;
+    }
+    try {
+      const res = await apiRequest<{ wallet: ReaderWalletSummary }>('/api/wallet/summary', {
+        requireToken: true,
+      });
+      setWalletSummary(res.wallet);
+      return res.wallet;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const refreshMe = useCallback(async (): Promise<UserProfile | null> => {
     if (!auth.currentUser) {
       setCurrentUser(null);
       setFollowingIds([]);
       setBookmarkedIds([]);
       setUnreadNotificationsCount(0);
+      setWalletSummary(null);
       return null;
     }
     try {
@@ -433,12 +535,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       setFollowingIds(data.followingIds);
       setBookmarkedIds(data.bookmarkedIds);
       setUnreadNotificationsCount(data.unreadNotificationsCount);
+      void refreshWalletSummary();
       return data.profile;
     } catch (err) {
       console.error('Failed to sync authenticated profile:', err);
       return null;
     }
-  }, []);
+  }, [refreshWalletSummary]);
 
   // Listen to persistent Firebase Auth sessions & enforce onboarding / workspace restoration
   useEffect(() => {
@@ -472,6 +575,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         setFollowingIds([]);
         setBookmarkedIds([]);
         setUnreadNotificationsCount(0);
+        setWalletSummary(null);
         setWorkspace('reader');
       }
       setAuthLoading(false);
@@ -594,6 +698,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     setFollowingIds([]);
     setBookmarkedIds([]);
     setUnreadNotificationsCount(0);
+    setWalletSummary(null);
     setWorkspace('reader');
     showToast('Signed out');
     navigate('discover');
@@ -782,12 +887,18 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       bookmarkedIds,
       unreadNotificationsCount,
       setUnreadNotificationsCount,
+      walletSummary,
+      refreshWalletSummary,
       toggleLike,
       toggleBookmark,
       toggleFollow,
       uploadImage,
+      becomeWriter,
       toastMessage,
       showToast,
+      accessDeniedMessage,
+      triggerAccessDenied,
+      clearAccessDenied,
     }),
     [
       route,
@@ -824,12 +935,18 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       followingIds,
       bookmarkedIds,
       unreadNotificationsCount,
+      walletSummary,
+      refreshWalletSummary,
       toggleLike,
       toggleBookmark,
       toggleFollow,
       uploadImage,
+      becomeWriter,
       toastMessage,
       showToast,
+      accessDeniedMessage,
+      triggerAccessDenied,
+      clearAccessDenied,
     ],
   );
 

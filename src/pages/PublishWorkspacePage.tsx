@@ -31,6 +31,7 @@ import {
   CURATED_COVERS,
   formatMoneyMinor,
   GENRE_LIST,
+  PUBLICATION_LANGUAGES,
   Publication,
   PublicationFormat,
   PublicationStatus,
@@ -112,11 +113,12 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
   const [coverTheme, setCoverTheme] = useState<CoverTheme>('teal');
   const [selectedGenres, setSelectedGenres] = useState<string[]>(['Essays & Culture']);
   const [tagsInput, setTagsInput] = useState('');
+  const [language, setLanguage] = useState<string>('en');
 
-  // Phase 5 Monetization & Pricing state
+  // Phase 5 Monetization & Book Token Pricing state
   const [accessTier, setAccessTier] = useState<AccessTier>('free');
+  const [tokenPriceInput, setTokenPriceInput] = useState<string>('10');
   const [currency, setCurrency] = useState<string>('NGN');
-  const [priceMajorInput, setPriceMajorInput] = useState<string>('2500');
   const [freePreviewPercent, setFreePreviewPercent] = useState<number>(25);
   const [freePreviewText, setFreePreviewText] = useState<string>('');
   const [markets, setMarkets] = useState<CountryPaymentConfigItem[]>([]);
@@ -154,35 +156,51 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
   const selectedMarket = useMemo(
     () =>
       markets.find((m) => m.currency === currency) ??
+      markets.find((m) => m.enabled) ??
       markets[0] ?? {
         countryCode: 'NG',
         countryName: 'Nigeria',
         currency: 'NGN',
         currencySymbol: '₦',
         minorUnits: 2,
-        providerCode: 'flutterwave',
+        providerCode: 'paystack',
+        providerAvailability: 'supported' as const,
+        availabilityReason: 'Generally available on Paystack Nigeria.',
         enabled: true,
-        paymentMethods: ['card', 'bank_transfer'],
+        paymentMethods: ['card', 'bank_transfer', 'ussd', 'bank'],
         payoutMethods: ['bank_transfer'],
         minTransactionMinor: 10000,
         maxTransactionMinor: 50000000,
         minPayoutMinor: 500000,
-        settlementSchedule: '7-day clearing hold',
-        estimatedProcessingFeeBps: 140,
+        settlementSchedule: '7-day clearing hold · manual admin payout review',
+        estimatedProcessingFeeBps: 150,
         processingFeeFixedMinor: 0,
         taxRateBps: 0,
         payoutsEnabled: true,
+        walletFundingEnabled: true,
+        tokenPurchasesEnabled: true,
+        walletMaxBalanceMinor: 25000000,
+        walletTopupPresetsMinor: [50000, 100000, 250000, 500000],
+        tokenUnitPriceMinor: 5000,
+        customTokenPurchaseEnabled: true,
+        minTokenPurchase: 5,
+        maxTokenPurchase: 2000,
         notes: '',
       },
     [currency, markets],
   );
 
-  const computedPriceMinor = useMemo(() => {
+  const parsedTokenPrice = useMemo(() => {
     if (accessTier !== 'paid') return null;
-    const num = Number(priceMajorInput);
-    if (!Number.isFinite(num) || num <= 0) return 0;
-    return Math.round(num * Math.pow(10, selectedMarket.minorUnits));
-  }, [accessTier, priceMajorInput, selectedMarket.minorUnits]);
+    const qty = Math.floor(Number(tokenPriceInput));
+    if (!Number.isFinite(qty) || qty <= 0) return 0;
+    return qty;
+  }, [accessTier, tokenPriceInput]);
+
+  const computedPriceMinor = useMemo(() => {
+    if (accessTier !== 'paid' || !parsedTokenPrice || parsedTokenPrice <= 0) return null;
+    return parsedTokenPrice * (selectedMarket.tokenUnitPriceMinor ?? 5000);
+  }, [accessTier, parsedTokenPrice, selectedMarket.tokenUnitPriceMinor]);
 
   const resetToBlank = useCallback(() => {
     setActiveId(null);
@@ -200,9 +218,10 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
     setCoverTheme('teal');
     setSelectedGenres(['Essays & Culture']);
     setTagsInput('');
+    setLanguage('en');
     setAccessTier('free');
+    setTokenPriceInput('10');
     setCurrency('NGN');
-    setPriceMajorInput('2500');
     setFreePreviewPercent(25);
     setFreePreviewText('');
     setIsPreview(false);
@@ -227,14 +246,17 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
     setCoverTheme(pub.coverTheme);
     setSelectedGenres(pub.genres.length > 0 ? pub.genres : ['Essays & Culture']);
     setTagsInput(pub.tags.join(', '));
+    setLanguage(pub.language || 'en');
     setAccessTier(pub.accessTier === 'paid' ? 'paid' : 'free');
     const pubCurr = (pub.currency || 'NGN').toUpperCase();
     setCurrency(pubCurr);
-    const minorUnits = pubCurr === 'RWF' ? 0 : 2;
-    if (pub.priceMinor && pub.priceMinor > 0) {
-      setPriceMajorInput(String(pub.priceMinor / Math.pow(10, minorUnits)));
+    if (pub.tokenPrice && pub.tokenPrice > 0) {
+      setTokenPriceInput(String(pub.tokenPrice));
+    } else if (pub.priceMinor && pub.priceMinor > 0) {
+      const approxUnit = pubCurr === 'GHS' ? 80 : pubCurr === 'KES' ? 650 : pubCurr === 'RWF' ? 60 : 5000;
+      setTokenPriceInput(String(Math.max(1, Math.round(pub.priceMinor / approxUnit))));
     } else {
-      setPriceMajorInput(pubCurr === 'GHS' ? '35' : pubCurr === 'KES' ? '600' : pubCurr === 'RWF' ? '4500' : '2500');
+      setTokenPriceInput(pub.format === 'book' || pub.format === 'series' ? '25' : '10');
     }
     setFreePreviewPercent(pub.freePreviewPercent ?? 25);
     setFreePreviewText(pub.freePreviewText ?? '');
@@ -336,6 +358,7 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
         status: nextStatus,
         bookState: format === 'book' || format === 'series' ? bookState : null,
         accessTier,
+        tokenPrice: accessTier === 'paid' ? parsedTokenPrice : null,
         currency: accessTier === 'paid' ? currency : null,
         priceMinor: accessTier === 'paid' ? computedPriceMinor : null,
         freePreviewPercent,
@@ -348,6 +371,7 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
           format === 'book' || format === 'series' ? compiledEssayIds : [],
         genres: selectedGenres.length > 0 ? selectedGenres : ['Essays & Culture'],
         tags: parsedTags,
+        language,
       };
 
       setIsSaving(true);
@@ -414,7 +438,9 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
       format,
       freePreviewPercent,
       freePreviewText,
+      language,
       parentBookId,
+      parsedTokenPrice,
       refreshDiscover,
       selectedGenres,
       showToast,
@@ -534,16 +560,12 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
       return;
     }
     if (accessTier === 'paid') {
-      if (!computedPriceMinor || computedPriceMinor < selectedMarket.minTransactionMinor) {
-        showToast(
-          `Minimum price for ${selectedMarket.countryName} is ${formatMoneyMinor(selectedMarket.minTransactionMinor, selectedMarket.currency, selectedMarket.minorUnits)}`,
-        );
+      if (!parsedTokenPrice || parsedTokenPrice < 1) {
+        showToast('Set a Book Token price of at least 1 token for paid content.');
         return;
       }
-      if (computedPriceMinor > selectedMarket.maxTransactionMinor) {
-        showToast(
-          `Maximum price for ${selectedMarket.countryName} is ${formatMoneyMinor(selectedMarket.maxTransactionMinor, selectedMarket.currency, selectedMarket.minorUnits)}`,
-        );
+      if (parsedTokenPrice > 50000) {
+        showToast('Book Token price cannot exceed 50,000 tokens.');
         return;
       }
     }
@@ -1083,13 +1105,35 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
                 </select>
               </div>
 
-              {/* Monetization & Pricing */}
+              {/* Language */}
+              <div className="pt-3 border-t border-hairline">
+                <label htmlFor="pub-language" className="block text-xs font-semibold text-ink mb-1.5">
+                  Language
+                </label>
+                <select
+                  id="pub-language"
+                  value={language}
+                  onChange={(e) => {
+                    setLanguage(e.target.value);
+                    markDirty();
+                  }}
+                  className="w-full px-3 py-2 rounded-md bg-canvas border border-hairline text-xs text-ink"
+                >
+                  {PUBLICATION_LANGUAGES.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Monetization & Book Token Pricing */}
               <div className="pt-3 border-t border-hairline space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-ink">Access & Pricing</span>
-                  {accessTier === 'paid' && computedPriceMinor && computedPriceMinor > 0 ? (
+                  <span className="text-xs font-semibold text-ink">Access &amp; Book Tokens</span>
+                  {accessTier === 'paid' && parsedTokenPrice && parsedTokenPrice > 0 ? (
                     <span className="font-mono text-xs font-semibold text-apricot-ink tabular-nums">
-                      {formatMoneyMinor(computedPriceMinor, selectedMarket.currency, selectedMarket.minorUnits)}
+                      {parsedTokenPrice.toLocaleString()} {parsedTokenPrice === 1 ? 'Token' : 'Tokens'}
                     </span>
                   ) : (
                     <span className="text-[11px] text-muted">Free</span>
@@ -1105,13 +1149,13 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
                         setAccessTier(tier);
                         markDirty();
                       }}
-                      className={`py-1.5 rounded-md text-xs font-medium capitalize cursor-pointer transition-colors ${
+                      className={`py-1.5 rounded-md text-xs font-medium cursor-pointer transition-colors ${
                         accessTier === tier
                           ? 'bg-cta text-cta-fg'
                           : 'bg-elevated text-secondary hover:text-ink border border-hairline'
                       }`}
                     >
-                      {tier === 'free' ? 'Free to read' : 'Paid edition'}
+                      {tier === 'free' ? 'Free to read' : 'Paid (Book Tokens)'}
                     </button>
                   ))}
                 </div>
@@ -1119,8 +1163,31 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
                 {accessTier === 'paid' && (
                   <div className="space-y-3 p-3 rounded-lg bg-elevated/70 border border-hairline">
                     <div>
+                      <label htmlFor="pub-token-price" className="block text-[11px] font-medium text-secondary mb-1">
+                        Price in Book Tokens (integer ≥ 1)
+                      </label>
+                      <input
+                        id="pub-token-price"
+                        type="number"
+                        min={1}
+                        max={50000}
+                        step={1}
+                        value={tokenPriceInput}
+                        onChange={(e) => {
+                          setTokenPriceInput(e.target.value);
+                          markDirty();
+                        }}
+                        className="w-full px-2.5 py-2 rounded-md bg-canvas border border-hairline text-xs font-mono text-ink tabular-nums"
+                      />
+                      <div className="mt-1 text-[10px] text-muted leading-relaxed">
+                        Readers unlock this {format} using Book Tokens. You earn monetary currency in
+                        your Writer Earnings ledger.
+                      </div>
+                    </div>
+
+                    <div>
                       <label htmlFor="pub-currency" className="block text-[11px] font-medium text-secondary mb-1">
-                        Market currency
+                        Preview earnings in market
                       </label>
                       <select
                         id="pub-currency"
@@ -1131,64 +1198,55 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
                         }}
                         className="w-full px-2.5 py-2 rounded-md bg-canvas border border-hairline text-xs text-ink"
                       >
-                        {(markets.length > 0
-                          ? markets
-                          : [selectedMarket]
-                        ).map((m) => (
+                        {(markets.length > 0 ? markets : [selectedMarket]).map((m) => (
                           <option key={m.countryCode} value={m.currency}>
-                            {m.countryName} ({m.currency})
+                            {m.countryName} ({m.currency}) ·{' '}
+                            {formatMoneyMinor(m.tokenUnitPriceMinor, m.currency, m.minorUnits)}/token
                           </option>
                         ))}
                       </select>
-                    </div>
-
-                    <div>
-                      <label htmlFor="pub-price" className="block text-[11px] font-medium text-secondary mb-1">
-                        Price ({selectedMarket.currency})
-                      </label>
-                      <input
-                        id="pub-price"
-                        type="number"
-                        min={selectedMarket.minTransactionMinor / Math.pow(10, selectedMarket.minorUnits)}
-                        max={selectedMarket.maxTransactionMinor / Math.pow(10, selectedMarket.minorUnits)}
-                        step={selectedMarket.minorUnits === 0 ? 50 : 1}
-                        value={priceMajorInput}
-                        onChange={(e) => {
-                          setPriceMajorInput(e.target.value);
-                          markDirty();
-                        }}
-                        className="w-full px-2.5 py-2 rounded-md bg-canvas border border-hairline text-xs font-mono text-ink tabular-nums"
-                      />
-                      <div className="mt-1 text-[10px] text-muted tabular-nums">
-                        Range: {formatMoneyMinor(selectedMarket.minTransactionMinor, selectedMarket.currency, selectedMarket.minorUnits)} – {formatMoneyMinor(selectedMarket.maxTransactionMinor, selectedMarket.currency, selectedMarket.minorUnits)}
-                      </div>
                     </div>
 
                     {computedPriceMinor !== null && computedPriceMinor > 0 && (
                       <div className="p-2.5 rounded-md bg-canvas border border-hairline text-[11px] space-y-1">
                         {(() => {
                           const commBps = activeCommission?.platformCommissionBps ?? 1500;
+                          const feeAlloc = activeCommission?.processingFeeAllocation ?? 'platform';
+                          const fullFeeMinor = Math.round(
+                            (computedPriceMinor * selectedMarket.estimatedProcessingFeeBps) / 10000,
+                          );
                           const feeMinor =
-                            Math.round((computedPriceMinor * selectedMarket.estimatedProcessingFeeBps) / 10000) +
-                            selectedMarket.processingFeeFixedMinor;
+                            feeAlloc === 'writer'
+                              ? fullFeeMinor
+                              : feeAlloc === 'shared'
+                                ? Math.round(fullFeeMinor / 2)
+                                : 0;
                           const commMinor = Math.round((computedPriceMinor * commBps) / 10000);
                           const netMinor = Math.max(0, computedPriceMinor - feeMinor - commMinor);
                           return (
                             <>
                               <div className="flex justify-between text-secondary">
-                                <span>Platform fee ({(commBps / 100).toFixed(1)}%)</span>
+                                <span>Est. gross attribution</span>
+                                <span className="font-mono tabular-nums text-ink">
+                                  {formatMoneyMinor(computedPriceMinor, selectedMarket.currency, selectedMarket.minorUnits)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between text-secondary">
+                                <span>Platform commission ({(commBps / 100).toFixed(1)}%)</span>
                                 <span className="font-mono tabular-nums">
                                   −{formatMoneyMinor(commMinor, selectedMarket.currency, selectedMarket.minorUnits)}
                                 </span>
                               </div>
-                              <div className="flex justify-between text-secondary">
-                                <span>Est. processor ({(selectedMarket.estimatedProcessingFeeBps / 100).toFixed(1)}%)</span>
-                                <span className="font-mono tabular-nums">
-                                  −{formatMoneyMinor(feeMinor, selectedMarket.currency, selectedMarket.minorUnits)}
-                                </span>
-                              </div>
+                              {feeMinor > 0 && (
+                                <div className="flex justify-between text-secondary">
+                                  <span>Processing fee ({feeAlloc})</span>
+                                  <span className="font-mono tabular-nums">
+                                    −{formatMoneyMinor(feeMinor, selectedMarket.currency, selectedMarket.minorUnits)}
+                                  </span>
+                                </div>
+                              )}
                               <div className="pt-1 border-t border-hairline flex justify-between font-semibold text-ink">
-                                <span>Est. writer net</span>
+                                <span>Est. writer net / unlock</span>
                                 <span className="font-mono tabular-nums">
                                   {formatMoneyMinor(netMinor, selectedMarket.currency, selectedMarket.minorUnits)}
                                 </span>
@@ -1235,6 +1293,11 @@ export function PublishWorkspacePage({ targetId }: PublishWorkspacePageProps) {
                         className="w-full px-2.5 py-1.5 rounded-md bg-canvas border border-hairline text-xs text-ink resize-y"
                       />
                     </div>
+
+                    <p className="text-[10px] text-muted leading-relaxed">
+                      Changing a publication&apos;s token price never revokes access for readers who
+                      have already unlocked it.
+                    </p>
                   </div>
                 )}
               </div>
